@@ -120,6 +120,7 @@ router.get('/context', requireAuth, requireCompanyContext, (req, res) => {
   return res.json({
     success: true,
     demoMode: Boolean(req.isDemoMode),
+    role: req.membership?.role || null,
     capabilities: getCarrierCapabilities(req)
   });
 });

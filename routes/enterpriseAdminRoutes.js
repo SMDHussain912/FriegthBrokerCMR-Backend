@@ -14,7 +14,7 @@ function handleError(err, res, next) {
   return next(err);
 }
 
-router.get('/config', requirePermissions('VIEW_COMPANY'), async (req, res, next) => {
+router.get('/config', requirePermissions('MANAGE_COMPANY_SETTINGS'), async (req, res, next) => {
   try {
     const config = await adminService.getEnterpriseConfig(req.companyId);
     return res.json({ success: true, config });
@@ -37,7 +37,7 @@ router.patch('/config/:section', requirePermissions('MANAGE_COMPANY_SETTINGS'), 
   }
 });
 
-router.get('/roles', requirePermissions('VIEW_COMPANY'), async (req, res, next) => {
+router.get('/roles', requirePermissions('MANAGE_COMPANY_ROLES'), async (req, res, next) => {
   try {
     const data = await adminService.listCustomRoles(req.companyId);
     return res.json({ success: true, ...data });
@@ -131,7 +131,7 @@ router.post('/retention/run', requirePermissions('MANAGE_COMPANY_SETTINGS'), asy
   }
 });
 
-router.get('/usage', requirePermissions('VIEW_COMPANY'), async (req, res, next) => {
+router.get('/usage', requirePermissions('MANAGE_COMPANY_SETTINGS'), async (req, res, next) => {
   try {
     const summary = await adminService.getUsageSummary(req.companyId);
     return res.json({ success: true, ...summary });
