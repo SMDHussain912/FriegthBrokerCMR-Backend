@@ -4,6 +4,7 @@ const router = express.Router();
 
 const { requireAuth } = require('../middleware/auth');
 const { requireCompanyContext } = require('../middleware/companyContext');
+const { enforceCompanyStatus } = require('../middleware/companyStatus');
 const User = require('../models/User');
 const Company = require('../models/Company');
 const Membership = require('../models/Membership');
@@ -522,6 +523,62 @@ router.get('/:companyId/audit-events', requireAuth, requireCompanyContext, async
       actorRole: e.actorRole || null,
       occurredAt: e.occurredAt || e.createdAt
     })) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Company security settings (MFA policy, session limits, device trust)
+router.get('/:companyId/security-settings', requireAuth, requireCompanyContext, async (req, res, next) => {
+  try {
+    if (!assertObjectId(req.params.companyId, res, 'companyId')) return;
+    if (String(req.companyId) !== String(req.params.companyId)) {
+      return res.status(403).json({ success: false, error: 'Active company context does not match requested company', code: 'COMPANY_CONTEXT_MISMATCH' });
+    }
+    if (!requireCompanyManager(req, res)) return;
+    const company = await Company.findById(req.companyId).select('securitySettings status name');
+    if (!company) return res.status(404).json({ success: false, error: 'Company not found', code: 'COMPANY_NOT_FOUND' });
+    return res.json({ success: true, securitySettings: company.securitySettings || {} });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch('/:companyId/security-settings', requireAuth, requireCompanyContext, enforceCompanyStatus(), async (req, res, next) => {
+  try {
+    if (!assertObjectId(req.params.companyId, res, 'companyId')) return;
+    if (String(req.companyId) !== String(req.params.companyId)) {
+      return res.status(403).json({ success: false, error: 'Active company context does not match requested company', code: 'COMPANY_CONTEXT_MISMATCH' });
+    }
+    if (!requireCompanyManager(req, res)) return;
+    const company = await Company.findById(req.companyId);
+    if (!company) return res.status(404).json({ success: false, error: 'Company not found', code: 'COMPANY_NOT_FOUND' });
+
+    const body = req.body || {};
+    const current = company.securitySettings ? company.securitySettings.toObject?.() || { ...company.securitySettings } : {};
+    const nextSettings = { ...current };
+    if (body.requireMfa !== undefined) nextSettings.requireMfa = Boolean(body.requireMfa);
+    if (body.requireTrustedDevice !== undefined) nextSettings.requireTrustedDevice = Boolean(body.requireTrustedDevice);
+    if (body.sessionTimeoutMinutes !== undefined) nextSettings.sessionTimeoutMinutes = Math.max(15, Math.min(43200, Number(body.sessionTimeoutMinutes) || 480));
+    if (body.maxConcurrentSessions !== undefined) nextSettings.maxConcurrentSessions = Math.max(1, Math.min(100, Number(body.maxConcurrentSessions) || 10));
+
+    company.securitySettings = nextSettings;
+    company.updatedAt = new Date();
+    await company.save();
+
+    await recordAuditEvent({
+      companyId: company._id,
+      actorId: req.user.id,
+      actorRole: req.membership?.role,
+      action: 'COMPANY_SECURITY_SETTINGS_UPDATED',
+      entityType: 'Company',
+      entityId: company._id,
+      summary: 'Updated company security settings',
+      metadata: nextSettings,
+      severity: 'info',
+    });
+
+    return res.json({ success: true, securitySettings: company.securitySettings });
   } catch (error) {
     return next(error);
   }

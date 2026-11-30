@@ -64,9 +64,11 @@ router.post('/login', async (req, res, next) => {
 
     return res.json({
       success: true,
+      token: result.accessToken,
       accessToken: result.accessToken,
       user: result.user,
       requiresMfa: result.requiresMfa || false,
+      requiresMfaSetup: result.requiresMfaSetup || false,
       sessionId: result.sessionId
     });
   } catch (error) {
@@ -118,6 +120,7 @@ router.post('/mfa/verify', async (req, res, next) => {
 
     return res.json({
       success: true,
+      token: result.accessToken,
       accessToken: result.accessToken,
       user: result.user
     });
@@ -173,6 +176,7 @@ router.post('/refresh', async (req, res, next) => {
 
     return res.json({
       success: true,
+      token: result.accessToken,
       accessToken: result.accessToken,
       user: result.user
     });
@@ -331,6 +335,9 @@ router.post('/mfa/confirm', requireAuth, async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'MFA code required', code: 'CODE_REQUIRED' });
     }
     const result = await authService.confirmMfaSetup({ userId: req.user.id, code });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
     return res.json(result);
   } catch (error) {
     return next(error);
@@ -394,7 +401,7 @@ router.post('/password/change', requireAuth, async (req, res, next) => {
     }
     const result = await authService.changePassword({ userId: req.user.id, currentPassword, newPassword });
     if (!result.success) {
-      return res.status(400).json(result);
+      return res.status(result.status || 400).json(result);
     }
     // Clear refresh token cookie since all sessions revoked
     res.clearCookie('refreshToken');
@@ -545,5 +552,44 @@ router.post('/register', async (req, res, next) => {
     return next(error);
   }
 });
+
+/**
+ * @route   GET /api/auth/account/export
+ * @desc    Export personal account data (profile, memberships, sessions, audit log)
+ * @access  Authenticated
+ */
+router.get('/account/export', requireAuth, async (req, res, next) => {
+  try {
+    const result = await authService.exportAccountData({ userId: req.user.id });
+    if (!result.success) {
+      return res.status(result.status || 400).json(result);
+    }
+    return res.json(result);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * @route   POST /api/auth/account/delete
+ * @desc    Delete and anonymize the authenticated user's account
+ * @access  Authenticated
+ */
+const handleDeleteAccount = async (req, res, next) => {
+  try {
+    const { password, confirm } = req.body || {};
+    const result = await authService.deleteAccount({ userId: req.user.id, password, confirm: Boolean(confirm) });
+    if (!result.success) {
+      return res.status(result.status || 400).json(result);
+    }
+    res.clearCookie('refreshToken');
+    return res.json(result);
+  } catch (error) {
+    return next(error);
+  }
+};
+
+router.post('/account/delete', requireAuth, handleDeleteAccount);
+router.delete('/account', requireAuth, handleDeleteAccount);
 
 module.exports = router;

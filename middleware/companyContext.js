@@ -43,7 +43,7 @@ const requireCompanyContext = async (req, res, next) => {
         user: req.user.id,
         company: companyObjectId,
         isActive: true
-      }).populate('company', 'name slug type status');
+      }).populate('company', 'name slug type status securitySettings branding retentionPolicy featureFlags usageLimits');
 
       if (!membership) {
         const inactiveMembership = await Membership.findOne({
@@ -71,6 +71,16 @@ const requireCompanyContext = async (req, res, next) => {
       req.company = membership.company;
       req.membership = membership;
       req.isDemoMode = false;
+
+      // Enforce company-wide MFA policy when configured by company security settings
+      if (membership.company?.securitySettings?.requireMfa && !req.user.mfaVerified) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: Company security policy requires MFA verification',
+          code: 'MFA_REQUIRED_BY_COMPANY'
+        });
+      }
+
       return next();
     }
 

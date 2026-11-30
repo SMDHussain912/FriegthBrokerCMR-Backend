@@ -120,39 +120,40 @@ async function authenticate(params) {
     return { success: false, code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' };
   }
 
-  // Verify company membership if companyId provided
+  // Verify company membership if companyId provided, otherwise resolve optional active company
   let membership = null;
+  let activeCompany = null;
   if (companyId) {
     const Membership = require('../models/Membership');
     membership = await Membership.findOne({ user: user._id, company: companyId, isActive: true });
     if (!membership) {
       return { success: false, code: 'NO_COMPANY_ACCESS', message: 'No active membership in this company' };
     }
-    // Check company status
     const Company = require('../models/Company');
-    const company = await Company.findById(companyId);
-    if (!company || company.status === 'suspended') {
+    activeCompany = await Company.findById(companyId);
+    if (!activeCompany || activeCompany.status === 'suspended') {
       return { success: false, code: 'COMPANY_SUSPENDED', message: 'Company is suspended' };
     }
   } else {
-    // Get user's first active membership
     const Membership = require('../models/Membership');
     membership = await Membership.findOne({ user: user._id, isActive: true }).populate('company');
-    if (!membership) {
-      return { success: false, code: 'NO_COMPANY_MEMBERSHIP', message: 'User has no active company membership' };
-    }
+    activeCompany = membership?.company || null;
   }
 
+  const activeCompanyId = activeCompany?._id || membership?.company?._id || membership?.company || null;
   const deviceInfo = parseDeviceInfo(userAgent);
-  const clientIp = ipAddress || getClientIp(params.req);
+  const clientIp = ipAddress || getClientIp(params.req || {});
+  deviceInfo.deviceId = deviceId || deviceInfo.deviceId;
 
-  // Check for suspicious login
-  const isSuspicious = await checkSuspiciousLogin(user, clientIp, deviceInfo, membership.company);
+  // Check for suspicious login when user has a company workspace
+  const isSuspicious = activeCompanyId
+    ? await checkSuspiciousLogin(user, clientIp, deviceInfo, { _id: activeCompanyId })
+    : false;
 
   // Create session
   const sessionResult = await Session.createSession({
     user: user._id,
-    company: membership.company._id,
+    company: activeCompanyId,
     deviceId: deviceId || crypto.randomBytes(16).toString('hex'),
     deviceName: deviceInfo.browser + ' on ' + deviceInfo.platform,
     deviceType: deviceInfo.deviceType,
@@ -177,7 +178,7 @@ async function authenticate(params) {
     action: 'LOGIN_SUCCESS',
     entityType: 'User',
     entityId: user._id,
-    companyId: membership.company._id,
+    ...(activeCompanyId ? { companyId: activeCompanyId } : {}),
     actor: user,
     summary: `User ${user.email} logged in`,
     severity: 'info',
@@ -191,24 +192,28 @@ async function authenticate(params) {
     }
   });
 
-  // If MFA is enabled, require MFA challenge
+  const companyRequiresMfa = Boolean(activeCompany?.securitySettings?.requireMfa);
+
+  // If MFA is enabled (or required by company policy when enrolled), require MFA challenge
   if (user.mfaEnabled) {
     return {
       success: true,
       requiresMfa: true,
+      companyRequiresMfa,
       sessionId: session._id,
       user: user.toSafeJSON(),
-      message: 'MFA verification required'
+      message: companyRequiresMfa ? 'Company security policy requires MFA verification' : 'MFA verification required'
     };
   }
 
-  // Mark session as MFA verified (since MFA not required)
-  session.mfaVerified = true;
+  // Mark session as MFA verified (since user MFA is not enabled)
+  session.mfaVerified = !companyRequiresMfa;
   session.mfaMethod = 'none';
   await session.save();
 
   return {
     success: true,
+    requiresMfaSetup: companyRequiresMfa && !user.mfaEnabled,
     accessToken,
     refreshToken,
     user: user.toSafeJSON(),
@@ -270,7 +275,7 @@ async function verifyMfa(params) {
     return { success: false, code: 'SESSION_NOT_FOUND', message: 'Session not found or revoked' };
   }
 
-  const user = await User.findById(session.user);
+  const user = await User.findById(session.user).select('+mfaSecret +mfaBackupCodes');
   if (!user || !user.mfaEnabled) {
     return { success: false, code: 'MFA_NOT_ENABLED', message: 'MFA is not enabled for this user' };
   }
@@ -357,7 +362,7 @@ async function refreshAccessToken(params) {
   }
 
   const { session } = result;
-  const user = await User.findById(session.user);
+  const user = await User.findById(session.user).select('+mfaSecret +mfaBackupCodes');
   if (!user || user.status !== 'active') {
     // Revoke session if user is inactive
     await Session.revokeSession({ sessionId: session._id, revokedReason: 'account_suspended' });
@@ -454,7 +459,7 @@ async function revokeSession(params) {
 async function setupMfa(params) {
   const { userId } = params;
 
-  const user = await User.findById(userId);
+  const user = await User.findById(userId).select('+mfaSecret');
   if (!user) {
     return { success: false, code: 'USER_NOT_FOUND', message: 'User not found' };
   }
@@ -493,7 +498,7 @@ async function setupMfa(params) {
 async function confirmMfaSetup(params) {
   const { userId, code } = params;
 
-  const user = await User.findById(userId);
+  const user = await User.findById(userId).select('+mfaSecret');
   if (!user || !user.mfaSecret) {
     return { success: false, code: 'MFA_SETUP_NOT_STARTED', message: 'MFA setup not initiated' };
   }
@@ -622,11 +627,15 @@ async function changePassword(params) {
 
   const ok = await user.verifyPassword(currentPassword);
   if (!ok) {
-    return { success: false, code: 'INVALID_PASSWORD', message: 'Current password is incorrect' };
+    return { success: false, status: 401, code: 'INVALID_PASSWORD', message: 'Current password is incorrect' };
   }
 
   if (typeof newPassword !== 'string' || newPassword.length < 8) {
-    return { success: false, code: 'PASSWORD_TOO_SHORT', message: 'New password must be at least 8 characters' };
+    return { success: false, status: 400, code: 'PASSWORD_TOO_SHORT', message: 'New password must be at least 8 characters' };
+  }
+
+  if (newPassword === currentPassword) {
+    return { success: false, status: 400, code: 'PASSWORD_UNCHANGED', message: 'New password must differ from current password' };
   }
 
   user.passwordHash = await User.hashPassword(newPassword);
@@ -673,11 +682,13 @@ async function requestPasswordReset(params) {
 
   // SECURITY: Never return reset token in API response.
   // Token must be delivered via verified email channel only.
-  if (process.env.NODE_ENV !== 'production') {
-    console.log('[DEV] Password reset token for', email, ':', token);
-  }
-  // TODO: Integrate with email service
-  // await emailService.sendPasswordResetEmail(email, token);
+  const emailService = require('./emailService');
+  await emailService.sendPasswordResetEmail({
+    to: user.email,
+    name: user.name,
+    resetToken: token,
+    expiresMinutes: 60,
+  });
 
   await recordAuditEvent({
     action: 'PASSWORD_RESET_REQUESTED',
@@ -747,7 +758,7 @@ async function confirmPasswordReset(params) {
 async function addPasskey(params) {
   const { userId, credentialId, publicKey, counter, name } = params;
 
-  const user = await User.findById(userId);
+  const user = await User.findById(userId).select('+mfaSecret');
   if (!user) {
     return { success: false, code: 'USER_NOT_FOUND', message: 'User not found' };
   }
@@ -776,7 +787,7 @@ async function addPasskey(params) {
 async function removePasskey(params) {
   const { userId, credentialId } = params;
 
-  const user = await User.findById(userId);
+  const user = await User.findById(userId).select('+mfaSecret');
   if (!user) {
     return { success: false, code: 'USER_NOT_FOUND', message: 'User not found' };
   }
@@ -862,6 +873,114 @@ async function cleanupExpiredSessions() {
   return Session.cleanupExpired();
 }
 
+/**
+ * Export user account data (GDPR/account portability, excluding secrets/hashes)
+ */
+async function exportAccountData({ userId }) {
+  const user = await User.findById(userId).select('+mfaSecret');
+  if (!user) {
+    return { success: false, status: 404, code: 'USER_NOT_FOUND', message: 'User not found' };
+  }
+  const Membership = require('../models/Membership');
+  const AuditEvent = require('../models/AuditEvent');
+  const memberships = await Membership.find({ user: userId }).populate('company', 'name slug type status');
+  const sessions = await Session.find({ user: userId })
+    .select('company deviceId deviceName deviceType platform browser ipAddress isTrusted mfaVerified mfaMethod createdAt lastUsedAt expiresAt revokedAt revokedReason')
+    .sort({ createdAt: -1 })
+    .limit(100);
+  const auditEvents = await AuditEvent.find({ actor: userId })
+    .select('action entityType entityId company summary severity occurredAt createdAt')
+    .sort({ occurredAt: -1 })
+    .limit(200);
+
+  await recordAuditEvent({
+    action: 'ACCOUNT_DATA_EXPORTED',
+    entityType: 'User',
+    entityId: user._id,
+    actor: user,
+    summary: `Account data exported by ${user.email}`,
+    severity: 'info',
+  });
+
+  return {
+    success: true,
+    exportedAt: new Date().toISOString(),
+    account: user.toSafeJSON(),
+    memberships: memberships.map((m) => ({
+      id: String(m._id),
+      role: m.role,
+      isActive: m.isActive,
+      joinedAt: m.joinedAt,
+      company: m.company ? { id: String(m.company._id), name: m.company.name, slug: m.company.slug, type: m.company.type, status: m.company.status } : null,
+    })),
+    sessions,
+    auditEvents,
+  };
+}
+
+/**
+ * Delete/anonymize user account (requires password; prevents orphaning companies with sole owner)
+ */
+async function deleteAccount({ userId, password, confirm = false }) {
+  if (!confirm) {
+    return { success: false, status: 400, code: 'CONFIRMATION_REQUIRED', message: 'Account deletion confirmation is required' };
+  }
+  const user = await User.findById(userId).select('+passwordHash');
+  if (!user || user.status === 'deleted') {
+    return { success: false, status: 404, code: 'USER_NOT_FOUND', message: 'User not found' };
+  }
+  const ok = await user.verifyPassword(password || '');
+  if (!ok) {
+    return { success: false, status: 401, code: 'INVALID_PASSWORD', message: 'Current password is incorrect' };
+  }
+
+  const Membership = require('../models/Membership');
+  const Company = require('../models/Company');
+  const ownedCompanies = await Company.find({ owner: user._id, status: { $ne: 'suspended' } });
+  for (const company of ownedCompanies) {
+    const otherActiveMembers = await Membership.countDocuments({
+      company: company._id,
+      user: { $ne: user._id },
+      isActive: true,
+    });
+    if (otherActiveMembers > 0) {
+      return {
+        success: false,
+        status: 409,
+        code: 'SOLE_OWNER_CANNOT_DELETE',
+        message: `Transfer ownership of company "${company.name}" before deleting your account`,
+      };
+    }
+  }
+
+  const previousEmail = user.email;
+  await Membership.updateMany({ user: user._id }, { $set: { isActive: false } });
+  await Session.revokeAllUserSessions({ userId: user._id, revokedReason: 'account_suspended' });
+
+  user.status = 'deleted';
+  user.name = 'Deleted User';
+  user.email = `deleted_${String(user._id)}@deleted.local`;
+  user.mfaEnabled = false;
+  user.mfaSecret = undefined;
+  user.mfaBackupCodes = [];
+  user.passkeys = [];
+  user.passwordResetToken = undefined;
+  user.passwordResetExpires = undefined;
+  user.passwordChangedAt = new Date();
+  await user.save();
+
+  await recordAuditEvent({
+    action: 'ACCOUNT_DELETED',
+    entityType: 'User',
+    entityId: user._id,
+    summary: 'User account deleted and PII anonymized',
+    severity: 'warning',
+    metadata: { anonymizedEmail: user.email, formerDomain: previousEmail.split('@')[1] || null },
+  });
+
+  return { success: true, message: 'Account deleted successfully' };
+}
+
 module.exports = {
   authenticate,
   verifyMfa,
@@ -882,6 +1001,8 @@ module.exports = {
   untrustDevice,
   getLoginHistory,
   cleanupExpiredSessions,
+  exportAccountData,
+  deleteAccount,
   generateAccessToken,
   ACCESS_TOKEN_EXPIRY,
   REFRESH_TOKEN_EXPIRY_DAYS

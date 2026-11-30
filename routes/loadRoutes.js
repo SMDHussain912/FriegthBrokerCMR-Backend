@@ -3,9 +3,12 @@ const router = express.Router();
 const { requireAuth } = require('../middleware/auth');
 const { requireCompanyContext } = require('../middleware/companyContext');
 const loadService = require('../services/loadService');
+const loadDocumentService = require('../services/loadDocumentService');
+const { evaluateLoadMargin } = require('../services/creditAndMarginService');
 const { LoadApiError } = require('../services/loadService');
 const { CarrierApiError } = require('../services/carrierService');
 const { recordAuditEvent } = require('../services/auditService');
+const realtimeEventService = require('../services/realtimeEventService');
 
 const handleError = (error, res, next) => {
   if (error instanceof LoadApiError) {
@@ -56,10 +59,20 @@ router.post('/', requireAuth, requireCompanyContext, async (req, res, next) => {
       metadata: { loadNumber: load && load.loadNumber, status: load && load.status },
       isDemoData: Boolean(req.isDemoMode)
     });
+    realtimeEventService.publishToCompany(req.companyId, 'load.created', {
+      loadId: load && (load._id || load.id),
+      loadNumber: load && load.loadNumber,
+      status: load && load.status,
+    });
     return res.status(201).json(result);
   } catch (error) {
     return handleError(error, res, next);
   }
+});
+
+router.post('/margin-check', requireAuth, requireCompanyContext, (req, res) => {
+  const result = evaluateLoadMargin(req.body || {});
+  return res.json(result);
 });
 
 router.get('/:id', requireAuth, requireCompanyContext, async (req, res, next) => {
@@ -85,6 +98,9 @@ router.patch('/:id', requireAuth, requireCompanyContext, async (req, res, next) 
       metadata: { fields: req.body && typeof req.body === 'object' ? Object.keys(req.body).slice(0, 20) : [] },
       isDemoData: Boolean(req.isDemoMode)
     });
+    realtimeEventService.publishToCompany(req.companyId, 'load.updated', {
+      loadId: req.params.id,
+    });
     return res.json(result);
   } catch (error) {
     return handleError(error, res, next);
@@ -103,6 +119,9 @@ router.delete('/:id', requireAuth, requireCompanyContext, async (req, res, next)
       entityId: req.params.id,
       summary: 'Load deleted',
       isDemoData: Boolean(req.isDemoMode)
+    });
+    realtimeEventService.publishToCompany(req.companyId, 'load.updated', {
+      loadId: req.params.id,
     });
     return res.json(result);
   } catch (error) {
@@ -195,6 +214,28 @@ router.get('/:id/assignment', requireAuth, requireCompanyContext, async (req, re
   }
 });
 
+router.get('/:id/rate-confirmation.pdf', requireAuth, requireCompanyContext, async (req, res, next) => {
+  try {
+    const { buffer, filename } = await loadDocumentService.generateRateConfirmationPdf(req, req.params.id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  } catch (error) {
+    return handleError(error, res, next);
+  }
+});
+
+router.get('/:id/bol.pdf', requireAuth, requireCompanyContext, async (req, res, next) => {
+  try {
+    const { buffer, filename } = await loadDocumentService.generateBolPdf(req, req.params.id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  } catch (error) {
+    return handleError(error, res, next);
+  }
+});
+
 // Load notes (stored as LoadEvent type 'note')
 router.get('/:loadId/notes', requireAuth, requireCompanyContext, async (req, res, next) => {
   try {
@@ -218,6 +259,11 @@ router.post('/:loadId/notes', requireAuth, requireCompanyContext, async (req, re
       summary: 'Load note added',
       metadata: { noteId: result && (result.event && result.event._id) },
       isDemoData: Boolean(req.isDemoMode)
+    });
+    realtimeEventService.publishToCompany(req.companyId, 'load.created', {
+      loadId: load && (load._id || load.id),
+      loadNumber: load && load.loadNumber,
+      status: load && load.status,
     });
     return res.status(201).json(result);
   } catch (error) {

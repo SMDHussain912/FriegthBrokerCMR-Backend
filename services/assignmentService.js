@@ -160,7 +160,7 @@ const persistAssignmentConsistently = async (params) => {
     assignmentDecision: decision.assignmentDecision,
     overrideDetails: decision.overrideDetails || { overrideGranted: false },
     evaluatedChecks: buildSnapshotChecks(evaluation, assignedAt),
-    isDemoData: true
+    isDemoData: load.isDemoData !== undefined ? Boolean(load.isDemoData) : true
   };
 
   if (decision.assignmentDecision === 'REJECTED') {
@@ -168,9 +168,11 @@ const persistAssignmentConsistently = async (params) => {
     return { snapshot, loadMutated: false };
   }
 
-  // Atomic claim: only one concurrent request can flip POSTED -> ASSIGNED.
+  const releaseStatus = load.status === 'TENDERED' ? 'TENDERED' : 'POSTED';
+
+  // Atomic claim: only one concurrent request can flip POSTED/TENDERED -> ASSIGNED.
   const claimed = await LoadModel.findOneAndUpdate(
-    { _id: load._id, status: 'POSTED' },
+    { _id: load._id, status: { $in: ['POSTED', 'TENDERED'] } },
     {
       $set: {
         status: 'ASSIGNED',
@@ -196,7 +198,7 @@ const persistAssignmentConsistently = async (params) => {
     try {
       await LoadModel.findOneAndUpdate(
         { _id: load._id, auditSnapshotId: { $exists: false } },
-        { $set: { status: 'POSTED' }, $unset: { assignedCarrier: '', assignedAt: '', assignedBy: '' } }
+        { $set: { status: releaseStatus }, $unset: { assignedCarrier: '', assignedAt: '', assignedBy: '' } }
       );
     } catch (releaseError) {
       snapshotError.releaseError = releaseError.message;

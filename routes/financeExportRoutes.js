@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { requireAuth } = require('../middleware/auth');
 const { requireCompanyContext } = require('../middleware/companyContext');
+const { requirePermissions } = require('../services/rbac');
 const financeExport = require('../services/financeExportService');
 const { FinanceExportError } = require('../services/financeExportService');
 
@@ -13,9 +14,9 @@ function handle(err, res, next) {
 /**
  * @route   GET /api/financial/export
  * @desc    Export financial records to CSV (invoices, payables, expenses, credit-notes)
- * @access  Authenticated read roles
+ * @access  Authenticated (EXPORT_FINANCIAL_DATA / VIEW_FINANCIAL_REPORTS)
  */
-router.get('/export', requireAuth, requireCompanyContext, async (req, res, next) => {
+async function handleExport(req, res, next) {
   try {
     const entityType = req.query.entityType;
     if (!entityType) {
@@ -32,6 +33,9 @@ router.get('/export', requireAuth, requireCompanyContext, async (req, res, next)
   } catch (e) {
     handle(e, res, next);
   }
-});
+}
+
+router.get('/', requireAuth, requireCompanyContext, requirePermissions('EXPORT_FINANCIAL_DATA'), handleExport);
+router.get('/export', requireAuth, requireCompanyContext, requirePermissions('EXPORT_FINANCIAL_DATA'), handleExport);
 
 module.exports = router;

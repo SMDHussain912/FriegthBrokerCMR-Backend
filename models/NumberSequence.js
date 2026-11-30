@@ -23,11 +23,30 @@ const numberSequenceSchema = new mongoose.Schema({
 
 numberSequenceSchema.index({ company: 1, documentType: 1 }, { unique: true, name: 'company_documentType_unique' });
 
+const DEFAULT_PREFIXES = {
+  Invoice: 'INV',
+  Payable: 'PAY',
+  Expense: 'EXP',
+  CreditNote: 'CRN',
+  Load: 'LD',
+  Quote: 'QTE',
+  RateAgreement: 'RAT',
+  Tender: 'TND'
+};
+
 numberSequenceSchema.statics.getNextNumber = async function(companyId, documentType, isDemoData = false) {
+  const defaultPrefix = DEFAULT_PREFIXES[documentType] || documentType.slice(0, 3).toUpperCase();
   const sequence = await this.findOneAndUpdate(
     { company: companyId, documentType, isDemoData },
-    { $inc: { currentSequence: 1 } },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    {
+      $inc: { currentSequence: 1 },
+      $setOnInsert: {
+        prefix: defaultPrefix,
+        pattern: `${defaultPrefix}-{year}{month}-{seq:6}`,
+        resetPeriod: 'monthly'
+      }
+    },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
   
   if (!sequence) throw new Error('Failed to create number sequence');

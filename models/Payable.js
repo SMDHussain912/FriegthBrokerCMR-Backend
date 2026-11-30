@@ -31,17 +31,17 @@ payableSchema.index({ company: 1, payableNumber: 1 }, { unique: true, name: 'com
 payableSchema.index({ company: 1, status: 1, dueDate: 1 });
 payableSchema.index({ company: 1, carrier: 1, status: 1 });
 
-payableSchema.pre('save', function(next) {
+payableSchema.pre('validate', function(next) {
   let amount = 0;
   for (const item of this.lineItems || []) {
     const qty = Number(item.quantity || 0);
     const price = Number(item.unitPrice || 0);
-    item.amount = qty * price;
+    item.amount = Math.round(qty * price);
     amount += item.amount;
   }
   this.amount = amount;
   this.paidAmount = Math.min(this.paidAmount || 0, amount);
-  next();
+  if (typeof next === 'function') next();
 });
 
 payableSchema.methods.balanceDue = function() {

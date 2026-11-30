@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 
 const { requireAuth } = require('../middleware/auth');
 const { requireCompanyContext } = require('../middleware/companyContext');
+const { enforceCompanyStatus } = require('../middleware/companyStatus');
 const { requirePermissions } = require('../services/rbac');
 const Tender = require('../models/Tender');
 const Load = require('../models/Load');
@@ -17,7 +18,7 @@ const { sendTender, getTender, listTenders, viewTender, acceptTender, rejectTend
  * @desc    Send tender to carrier
  * @access  Authenticated (broker)
  */
-router.post('/', requireAuth, requireCompanyContext, requirePermissions('CREATE_LOAD', 'MANAGE_LOAD_TENDERS'), async (req, res, next) => {
+router.post('/', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('CREATE_LOAD', 'MANAGE_LOAD_TENDERS'), async (req, res, next) => {
   try {
     const { loadId, carrierId, offeredRate, offeredRatePerMile, expiresInHours = 24, idempotencyKey } = req.body || {};
 
@@ -119,7 +120,7 @@ router.post('/:tenderId/view', requireAuth, requireCompanyContext, async (req, r
  * @desc    Carrier accepts tender
  * @access  Authenticated
  */
-router.post('/:tenderId/accept', requireAuth, requireCompanyContext, async (req, res, next) => {
+router.post('/:tenderId/accept', requireAuth, requireCompanyContext, enforceCompanyStatus(), async (req, res, next) => {
   try {
     const { notes = '' } = req.body || {};
     const result = await acceptTender({ tenderId: req.params.tenderId, companyId: req.companyId, userId: req.user.id, notes });
@@ -134,7 +135,7 @@ router.post('/:tenderId/accept', requireAuth, requireCompanyContext, async (req,
  * @desc    Carrier rejects tender
  * @access  Authenticated
  */
-router.post('/:tenderId/reject', requireAuth, requireCompanyContext, async (req, res, next) => {
+router.post('/:tenderId/reject', requireAuth, requireCompanyContext, enforceCompanyStatus(), async (req, res, next) => {
   try {
     const { reason = '' } = req.body || {};
     const tender = await rejectTender({ tenderId: req.params.tenderId, companyId: req.companyId, userId: req.user.id, reason });
@@ -149,7 +150,7 @@ router.post('/:tenderId/reject', requireAuth, requireCompanyContext, async (req,
  * @desc    Carrier counters tender
  * @access  Authenticated
  */
-router.post('/:tenderId/counter', requireAuth, requireCompanyContext, async (req, res, next) => {
+router.post('/:tenderId/counter', requireAuth, requireCompanyContext, enforceCompanyStatus(), async (req, res, next) => {
   try {
     const { rate, reason = '' } = req.body || {};
     if (!rate) {
@@ -167,7 +168,7 @@ router.post('/:tenderId/counter', requireAuth, requireCompanyContext, async (req
  * @desc    Broker withdraws tender
  * @access  Authenticated (broker)
  */
-router.post('/:tenderId/withdraw', requireAuth, requireCompanyContext, requirePermissions('MANAGE_LOAD_TENDERS'), async (req, res, next) => {
+router.post('/:tenderId/withdraw', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('MANAGE_LOAD_TENDERS'), async (req, res, next) => {
   try {
     const tender = await withdrawTender({ tenderId: req.params.tenderId, companyId: req.companyId, userId: req.user.id });
     return res.json({ success: true, tender });
@@ -181,7 +182,7 @@ router.post('/:tenderId/withdraw', requireAuth, requireCompanyContext, requirePe
  * @desc    Broker accepts carrier counter-offer
  * @access  Authenticated (broker)
  */
-router.post('/:tenderId/accept-counter', requireAuth, requireCompanyContext, requirePermissions('MANAGE_LOAD_TENDERS'), async (req, res, next) => {
+router.post('/:tenderId/accept-counter', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('MANAGE_LOAD_TENDERS'), async (req, res, next) => {
   try {
     const result = await acceptCounter({ tenderId: req.params.tenderId, companyId: req.companyId, userId: req.user.id });
     return res.json({ success: true, ...result });
@@ -193,11 +194,11 @@ router.post('/:tenderId/accept-counter', requireAuth, requireCompanyContext, req
 /**
  * @route   POST /api/tenders/expire
  * @desc    Expire old tenders (scheduled job)
- * @access  Authenticated (system)
+ * @access  Authenticated (broker/admin)
  */
-router.post('/expire', requireAuth, async (req, res, next) => {
+router.post('/expire', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('MANAGE_LOAD_TENDERS'), async (req, res, next) => {
   try {
-    const count = await expireOldTenders();
+    const count = await expireOldTenders(req.companyId);
     return res.json({ success: true, expiredCount: count });
   } catch (error) {
     return next(error);

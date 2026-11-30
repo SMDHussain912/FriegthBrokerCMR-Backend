@@ -23,16 +23,25 @@ const jobRoutes = require('./routes/jobRoutes');
 const externalAdapterRoutes = require('./routes/externalAdapterRoutes');
 const tenderRoutes = require('./routes/tenderRoutes');
 const loadTemplateRoutes = require('./routes/loadTemplateRoutes');
+const freightWorkflowRoutes = require('./routes/freightWorkflowRoutes');
+const carrierPortalRoutes = require('./routes/carrierPortalRoutes');
+const customerPortalRoutes = require('./routes/customerPortalRoutes');
+const financeReportRoutes = require('./routes/financeReportRoutes');
+const enterpriseAdminRoutes = require('./routes/enterpriseAdminRoutes');
+const aiRoutes = require('./routes/aiRoutes');
+const realtimeRoutes = require('./routes/realtimeRoutes');
 const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
 const { securityHeaders } = require('./middleware/securityHeaders');
 const { rateLimiter } = require('./middleware/rateLimiter');
+const { observabilityMiddleware } = require('./middleware/observability');
 const { csrfTokenMiddleware, csrfProtectionMiddleware } = require('./middleware/csrf');
 
 const app = express();
 
-// Global security headers (applied to every response).
+// Global security headers & request tracing
 app.use(securityHeaders);
+app.use(observabilityMiddleware);
 
 // Cookie parser for CSRF token cookies
 app.use(cookieParser());
@@ -43,8 +52,12 @@ app.use(csrfTokenMiddleware);
 // Global rate limiter: 120 requests per minute per IP + route.
 app.use(rateLimiter({ windowMs: 60 * 1000, max: 120 }));
 
-// Stricter rate limit on auth endpoints.
-app.use('/api/auth', rateLimiter({ windowMs: 60 * 1000, max: 20 }));
+// Stricter rate limit on credential/mutation auth endpoints (not /api/auth/me).
+const authStrictLimiter = rateLimiter({ windowMs: 60 * 1000, max: 20 });
+app.use('/api/auth/login', authStrictLimiter);
+app.use('/api/auth/register', authStrictLimiter);
+app.use('/api/auth/forgot-password', authStrictLimiter);
+app.use('/api/auth/reset-password', authStrictLimiter);
 
 // Express body parsers
 app.use(express.json());
@@ -66,7 +79,7 @@ app.use((req, res, next) => {
     res.header('Access-Control-Allow-Credentials', 'true');
   }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Company-Id, X-CSRF-Token, X-Demo-Mode, X-Idempotency-Key');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(200);
   }
@@ -98,6 +111,15 @@ app.use('/api/financial/export', financeExportRoutes);
 app.use('/api/document-expiry', documentExpiryRoutes);
 app.use('/api/jobs', jobRoutes);
 app.use('/api/adapters', externalAdapterRoutes);
+app.use('/api/tenders', tenderRoutes);
+app.use('/api/load-templates', loadTemplateRoutes);
+app.use('/api/workflow', freightWorkflowRoutes);
+app.use('/api/carrier-portal', carrierPortalRoutes);
+app.use('/api/customer-portal', customerPortalRoutes);
+app.use('/api/finance', financeReportRoutes);
+app.use('/api/admin', enterpriseAdminRoutes);
+app.use('/api/ai', aiRoutes);
+app.use('/api/realtime', realtimeRoutes);
 
 // Catch 404 & forward to error handler
 app.use(notFound);

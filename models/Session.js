@@ -16,7 +16,8 @@ const sessionSchema = new mongoose.Schema({
   company: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Company',
-    required: true,
+    required: false,
+    default: null,
     index: true
   },
   // Refresh token (hashed for storage)
@@ -107,8 +108,7 @@ const sessionSchema = new mongoose.Schema({
   },
   expiresAt: {
     type: Date,
-    required: true,
-    index: { expireAfterSeconds: 0 }
+    required: true
   },
   revokedAt: {
     type: Date

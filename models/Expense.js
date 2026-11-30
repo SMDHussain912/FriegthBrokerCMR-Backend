@@ -34,17 +34,17 @@ expenseSchema.index({ company: 1, status: 1, dueDate: 1 });
 expenseSchema.index({ company: 1, category: 1 });
 expenseSchema.index({ company: 1, carrierId: 1 });
 
-expenseSchema.pre('save', function(next) {
+expenseSchema.pre('validate', function(next) {
   let amount = 0;
   for (const item of this.lineItems || []) {
     const qty = Number(item.quantity || 0);
     const price = Number(item.unitPrice || 0);
-    item.amount = qty * price;
+    item.amount = Math.round(qty * price);
     amount += item.amount;
   }
   this.amount = amount;
   this.paidAmount = Math.min(this.paidAmount || 0, amount);
-  next();
+  if (typeof next === 'function') next();
 });
 
 expenseSchema.methods.balanceDue = function() {

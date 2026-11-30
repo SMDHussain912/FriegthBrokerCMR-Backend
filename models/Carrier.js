@@ -204,6 +204,28 @@ const carrierSchema = new mongoose.Schema({
     domainMatchVerified: { type: Boolean, default: true },
     virtualOfficeDetected: { type: Boolean, default: false }
   },
+  portalUsers: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    index: true
+  }],
+  taxInfo: {
+    w9Status: { type: String, enum: ['NOT_SUBMITTED', 'SUBMITTED', 'VERIFIED'], default: 'NOT_SUBMITTED' },
+    legalEntityType: { type: String, trim: true },
+    einLast4: { type: String, trim: true, maxlength: 4 },
+    taxClassification: { type: String, trim: true },
+    w9DocumentId: { type: mongoose.Schema.Types.ObjectId, ref: 'CarrierDocument' },
+    submittedAt: Date
+  },
+  complianceResponses: [{
+    questionKey: { type: String, required: true, trim: true },
+    question: { type: String, trim: true },
+    response: { type: String, required: true, trim: true },
+    evidenceDocumentId: { type: mongoose.Schema.Types.ObjectId, ref: 'CarrierDocument' },
+    respondedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    respondedAt: { type: Date, default: Date.now },
+    status: { type: String, enum: ['SUBMITTED', 'ACKNOWLEDGED', 'RESOLVED'], default: 'SUBMITTED' }
+  }],
   // Clearly labelled demo data identifier
   isDemoData: {
     type: Boolean,

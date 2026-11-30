@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 
 const { requireAuth } = require('../middleware/auth');
 const { requireCompanyContext } = require('../middleware/companyContext');
+const { enforceCompanyStatus } = require('../middleware/companyStatus');
 const { requirePermissions } = require('../services/rbac');
 const LoadTemplate = require('../models/LoadTemplate');
 const Load = require('../models/Load');
@@ -15,7 +16,7 @@ const { recordAuditEvent } = require('../services/auditService');
  * @desc    Create load template
  * @access  Authenticated (broker)
  */
-router.post('/', requireAuth, requireCompanyContext, requirePermissions('CREATE_LOAD'), async (req, res, next) => {
+router.post('/', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('CREATE_LOAD'), async (req, res, next) => {
   try {
     const { name, description, isRecurring, recurrence, ...templateData } = req.body || {};
 
@@ -84,7 +85,7 @@ router.get('/:templateId', requireAuth, requireCompanyContext, requirePermission
  * @desc    Update load template
  * @access  Authenticated (broker)
  */
-router.put('/:templateId', requireAuth, requireCompanyContext, requirePermissions('CREATE_LOAD'), async (req, res, next) => {
+router.put('/:templateId', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('CREATE_LOAD'), async (req, res, next) => {
   try {
     const { name, description, isRecurring, recurrence, isActive, ...templateData } = req.body || {};
     
@@ -111,7 +112,7 @@ router.put('/:templateId', requireAuth, requireCompanyContext, requirePermission
  * @desc    Delete load template
  * @access  Authenticated (broker)
  */
-router.delete('/:templateId', requireAuth, requireCompanyContext, requirePermissions('CREATE_LOAD'), async (req, res, next) => {
+router.delete('/:templateId', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('CREATE_LOAD'), async (req, res, next) => {
   try {
     const template = await LoadTemplate.findOneAndDelete({ _id: req.params.templateId, company: req.companyId });
     if (!template) {
@@ -131,7 +132,7 @@ router.delete('/:templateId', requireAuth, requireCompanyContext, requirePermiss
  * @desc    Create load from template
  * @access  Authenticated (broker)
  */
-router.post('/:templateId/create-load', requireAuth, requireCompanyContext, requirePermissions('CREATE_LOAD'), async (req, res, next) => {
+router.post('/:templateId/create-load', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('CREATE_LOAD'), async (req, res, next) => {
   try {
     const { overrides = {} } = req.body || {};
     
@@ -146,6 +147,10 @@ router.post('/:templateId/create-load', requireAuth, requireCompanyContext, requ
     const loadNumber = await NumberSequence.getNextNumber(req.companyId, 'Load', req.isDemoMode);
     loadData.loadNumber = loadNumber;
     loadData.company = req.companyId;
+    loadData.status = 'POSTED';
+    loadData.ownershipResolved = true;
+    loadData.ownershipResolution = req.isDemoMode ? 'DEMO' : 'CREATED';
+    loadData.ownershipResolvedAt = new Date();
     loadData.createdBy = req.user.id;
     loadData.updatedBy = req.user.id;
     loadData.isDemoData = req.isDemoMode;

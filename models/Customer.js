@@ -27,6 +27,7 @@ const customerSchema = new mongoose.Schema({
   contacts: [contactSchema],
   paymentTerms: { type: String, trim: true },
   creditLimit: { type: Number, min: 0 },
+  creditStatus: { type: String, enum: ['APPROVED', 'HOLD', 'COD'], default: 'APPROVED', index: true },
   notes: { type: String, trim: true },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },

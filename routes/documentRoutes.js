@@ -4,6 +4,8 @@ const multer = require('multer');
 const router = express.Router();
 const { requireAuth } = require('../middleware/auth');
 const { requireCompanyContext } = require('../middleware/companyContext');
+const { enforceCompanyStatus } = require('../middleware/companyStatus');
+const { requirePermissions } = require('../services/rbac');
 const { recordAuditEvent } = require('../services/auditService');
 const {
   DocumentApiError,
@@ -50,7 +52,7 @@ const upload = multer({
   }
 });
 
-module.exports = router;
+// Routes defined below before module.exports
 
 /**
  * @route   POST /api/carriers/:id/documents

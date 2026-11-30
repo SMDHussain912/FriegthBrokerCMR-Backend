@@ -524,4 +524,108 @@ router.delete('/:carrierId/drivers/:driverId', requireAuth, requireCompanyContex
   }
 });
 
+const { requirePermissions } = require('../services/rbac');
+const { enforceCompanyStatus } = require('../middleware/companyStatus');
+const qualification = require('../services/carrierQualification');
+
+router.post('/:id/qualify', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('RUN_CARRIER_VETTING'), async (req, res, next) => {
+  try {
+    if (!assertObjectId(req.params.id, 'Carrier ID', res)) return;
+    const result = await qualification.runFullVetting({
+      carrierId: req.params.id,
+      companyId: req.companyId,
+      userId: req.user.id,
+      useRealProviders: Boolean(req.body?.useRealProviders),
+    });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, error: error.message, code: error.code });
+    return handleCarrierError(error, res, next);
+  }
+});
+
+router.get('/:id/qualification-history', requireAuth, requireCompanyContext, requirePermissions('VIEW_CARRIER_COMPLIANCE'), async (req, res, next) => {
+  try {
+    if (!assertObjectId(req.params.id, 'Carrier ID', res)) return;
+    const carrier = await findCarrierForTenant(req, req.params.id);
+    if (!carrier) return res.status(404).json({ success: false, error: 'Carrier not found', code: 'CARRIER_NOT_FOUND' });
+    const history = await qualification.getQualificationHistory(req.params.id, req.companyId);
+    return res.json({ success: true, history });
+  } catch (error) {
+    return handleCarrierError(error, res, next);
+  }
+});
+
+router.post('/:id/approve', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('MANAGE_CARRIER_COMPLIANCE'), async (req, res, next) => {
+  try {
+    if (!assertObjectId(req.params.id, 'Carrier ID', res)) return;
+    const result = await qualification.approveCarrier({
+      carrierId: req.params.id,
+      companyId: req.companyId,
+      approvedBy: req.user.id,
+      reviewerNotes: req.body?.reviewerNotes,
+      reviewerRole: req.membership?.role || req.user.role,
+      reason: req.body?.reason,
+    });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, error: error.message, code: error.code });
+    return handleCarrierError(error, res, next);
+  }
+});
+
+router.post('/:id/reject', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('MANAGE_CARRIER_COMPLIANCE'), async (req, res, next) => {
+  try {
+    if (!assertObjectId(req.params.id, 'Carrier ID', res)) return;
+    const result = await qualification.rejectCarrier({
+      carrierId: req.params.id,
+      companyId: req.companyId,
+      rejectedBy: req.user.id,
+      reviewerNotes: req.body?.reviewerNotes,
+      reviewerRole: req.membership?.role || req.user.role,
+      reason: req.body?.reason,
+    });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, error: error.message, code: error.code });
+    return handleCarrierError(error, res, next);
+  }
+});
+
+router.post('/:id/suspend', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('MANAGE_CARRIER_COMPLIANCE'), async (req, res, next) => {
+  try {
+    if (!assertObjectId(req.params.id, 'Carrier ID', res)) return;
+    const result = await qualification.suspendCarrier({
+      carrierId: req.params.id,
+      companyId: req.companyId,
+      suspendedBy: req.user.id,
+      reviewerNotes: req.body?.reviewerNotes,
+      reviewerRole: req.membership?.role || req.user.role,
+      reason: req.body?.reason,
+    });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, error: error.message, code: error.code });
+    return handleCarrierError(error, res, next);
+  }
+});
+
+router.post('/:id/reactivate', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('MANAGE_CARRIER_COMPLIANCE'), async (req, res, next) => {
+  try {
+    if (!assertObjectId(req.params.id, 'Carrier ID', res)) return;
+    const result = await qualification.reactivateCarrier({
+      carrierId: req.params.id,
+      companyId: req.companyId,
+      reactivatedBy: req.user.id,
+      reviewerNotes: req.body?.reviewerNotes,
+      reviewerRole: req.membership?.role || req.user.role,
+      reason: req.body?.reason,
+    });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, error: error.message, code: error.code });
+    return handleCarrierError(error, res, next);
+  }
+});
+
 module.exports = router;

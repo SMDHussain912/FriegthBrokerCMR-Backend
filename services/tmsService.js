@@ -670,6 +670,124 @@ async function reportLoads(req, query = {}) {
   };
 }
 
+async function getDispatchCommandCenter(req, query = {}) {
+  assertCompany(req);
+  assertRole(req, READ_ROLES, 'read dispatch command center');
+  const filter = tenantFilter(req);
+  const now = new Date();
+
+  const [loads, stops, recentEvents, exceptionResult] = await Promise.all([
+    Load.find(filter)
+      .populate('assignedCarrier', 'legalName dotNumber mcNumber overallStatus contact')
+      .populate('customer', 'name')
+      .sort({ updatedAt: -1 })
+      .limit(200)
+      .lean(),
+    Stop.find(filter).sort({ appointmentStart: 1 }).limit(300).lean(),
+    LoadEvent.find(filter).sort({ occurredAt: -1 }).limit(50).populate('load', 'loadNumber status').lean(),
+    listExceptions(req, query),
+  ]);
+
+  const unassignedQueue = [];
+  const activeLoads = [];
+  const atRiskLoads = [];
+  const schedule = [];
+
+  for (const load of loads) {
+    if (['POSTED', 'TENDERED'].includes(load.status)) {
+      unassignedQueue.push(load);
+    }
+    if (['POSTED', 'TENDERED', 'ASSIGNED', 'DISPATCHED', 'PICKED_UP', 'IN_TRANSIT', 'EXCEPTION'].includes(load.status)) {
+      activeLoads.push(load);
+    }
+    const pickupLate = load.origin?.pickupDate && new Date(load.origin.pickupDate) < now && ['POSTED', 'TENDERED', 'ASSIGNED'].includes(load.status);
+    const deliveryLate = load.destination?.deliveryDate && new Date(load.destination.deliveryDate) < now && !['DELIVERED', 'POD_RECEIVED', 'INVOICED', 'PAID', 'RECONCILED', 'CANCELLED'].includes(load.status);
+    const etaLate = load.tracking?.eta && load.destination?.deliveryDate && new Date(load.tracking.eta) > new Date(load.destination.deliveryDate);
+    if (pickupLate || deliveryLate || etaLate || load.status === 'EXCEPTION') {
+      atRiskLoads.push({
+        _id: load._id,
+        loadNumber: load.loadNumber,
+        status: load.status,
+        origin: load.origin,
+        destination: load.destination,
+        eta: load.tracking?.eta || null,
+        riskReason: load.status === 'EXCEPTION' ? 'EXCEPTION' : pickupLate ? 'LATE_PICKUP' : etaLate ? 'ETA_SLIPPAGE' : 'LATE_DELIVERY',
+      });
+    }
+    if (load.origin?.pickupDate || load.destination?.deliveryDate) {
+      schedule.push({
+        loadId: load._id,
+        loadNumber: load.loadNumber,
+        status: load.status,
+        carrierName: load.assignedCarrier?.legalName || 'Unassigned',
+        pickupDate: load.origin?.pickupDate || null,
+        deliveryDate: load.destination?.deliveryDate || null,
+        eta: load.tracking?.eta || null,
+      });
+    }
+  }
+
+  const deliveredLoads = loads.filter((l) => ['DELIVERED', 'POD_RECEIVED', 'INVOICED', 'PAID', 'RECONCILED'].includes(l.status));
+  const avgMarginPct = loads.length
+    ? Number((loads.reduce((s, l) => s + Number(l.marginPercent || 0), 0) / loads.length).toFixed(2))
+    : 0;
+
+  return {
+    success: true,
+    kpis: {
+      totalActive: activeLoads.length,
+      unassignedCount: unassignedQueue.length,
+      inTransitCount: loads.filter((l) => ['PICKED_UP', 'IN_TRANSIT', 'DISPATCHED'].includes(l.status)).length,
+      atRiskCount: atRiskLoads.length,
+      exceptionCount: exceptionResult.count || 0,
+      deliveredCount: deliveredLoads.length,
+      avgMarginPct,
+    },
+    loads: activeLoads,
+    unassignedQueue,
+    atRiskLoads,
+    schedule,
+    stops,
+    exceptions: exceptionResult.exceptions || [],
+    timeline: recentEvents,
+  };
+}
+
+async function updateLoadTracking(req, loadId, body = {}) {
+  assertCompany(req);
+  assertRole(req, WRITE_ROLES, 'update dispatch tracking');
+  ensureBody(body);
+  const load = await findLoad(req, loadId);
+
+  const prev = load.tracking?.toObject?.() || load.tracking || {};
+  load.tracking = {
+    ...prev,
+    ...(body.provider !== undefined ? { provider: String(body.provider).trim() } : {}),
+    ...(body.trackingId !== undefined ? { trackingId: String(body.trackingId).trim() } : {}),
+    ...(body.eta !== undefined ? { eta: body.eta ? new Date(body.eta) : undefined } : {}),
+    ...(body.driverPhone !== undefined ? { driverPhone: String(body.driverPhone).trim() } : {}),
+    ...(body.dispatchNotes !== undefined ? { dispatchNotes: String(body.dispatchNotes).trim() } : {}),
+    ...(body.currentLocation ? { currentLocation: body.currentLocation } : {}),
+    lastPingAt: new Date(),
+  };
+  load.updatedBy = req.user.id;
+  await load.save();
+
+  const summary = body.communicationNote
+    ? `Dispatch note: ${String(body.communicationNote).slice(0, 200)}`
+    : `Tracking updated${body.currentLocation?.city ? ` (${body.currentLocation.city}, ${body.currentLocation.state || ''})` : ''}`;
+
+  await recordEvent(req, load._id, {
+    type: 'dispatch',
+    status: load.status,
+    summary,
+    details: { tracking: load.tracking, communicationNote: body.communicationNote },
+  });
+  await audit(req, 'LOAD_TRACKING_UPDATED', 'Load', load._id, `Dispatch tracking updated for ${load.loadNumber}`, { tracking: load.tracking });
+
+  return { success: true, load };
+}
+
 module.exports = {
   TmsError,
   listStops, createStop, updateStop, setStopStatus, deleteStop,
@@ -677,6 +795,7 @@ module.exports = {
   listTenders, createTender, updateTenderStatus,
   getFinancials, updateFinancials, marginFor,
   activityHistory, dashboard, reportLoads, listExceptions,
+  getDispatchCommandCenter, updateLoadTracking,
   confirmDelivery, getDeliveryProof,
   recordEvent,
   WRITE_ROLES, READ_ROLES, DISPATCH_ROLES,

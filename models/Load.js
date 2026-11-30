@@ -97,10 +97,38 @@ const loadSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['POSTED', 'ASSIGNED', 'IN_TRANSIT', 'DELIVERED', 'CANCELLED'],
+    enum: ['POSTED', 'TENDERED', 'ASSIGNED', 'DISPATCHED', 'PICKED_UP', 'IN_TRANSIT', 'DELIVERED', 'POD_RECEIVED', 'INVOICED', 'PAID', 'RECONCILED', 'CANCELLED', 'EXCEPTION'],
     default: 'POSTED',
     index: true
   },
+  customer: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Customer',
+    index: true
+  },
+  quoteId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Quote'
+  },
+  rateAgreementId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'RateAgreement'
+  },
+  weightLbs: { type: Number, min: 0 },
+  specialRequirements: [{ type: String, trim: true }],
+  otherCosts: { type: Number, min: 0, default: 0 },
+  margin: { type: Number },
+  marginPercent: { type: Number },
+  pickupConfirmedAt: { type: Date },
+  pickupConfirmedBy: { type: String, trim: true },
+  deliveryConfirmedAt: { type: Date },
+  deliveryConfirmedBy: { type: String, trim: true },
+  cancellationReason: { type: String, trim: true },
+  cancelledAt: { type: Date },
+  cancelledBy: { type: String, trim: true },
+  invoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
+  payableId: { type: mongoose.Schema.Types.ObjectId, ref: 'Payable' },
+  idempotencyKey: { type: String, trim: true, index: true },
   assignedCarrier: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Carrier'
@@ -151,7 +179,30 @@ const loadSchema = new mongoose.Schema({
       type: String,
       trim: true
     }
-  }
+  },
+  tracking: {
+    provider: { type: String, trim: true },
+    trackingId: { type: String, trim: true },
+    currentLocation: {
+      city: { type: String, trim: true },
+      state: { type: String, trim: true },
+      lat: { type: Number },
+      lng: { type: Number },
+    },
+    eta: { type: Date },
+    lastPingAt: { type: Date },
+    driverPhone: { type: String, trim: true },
+    dispatchNotes: { type: String, trim: true },
+  },
+  chargeBreakdown: [{
+    chargeType: { type: String, enum: ['DETENTION', 'LAYOVER', 'FUEL_SURCHARGE', 'ACCESSORIAL', 'LUMPER', 'OTHER'], required: true },
+    description: { type: String, trim: true },
+    amount: { type: Number, required: true, min: 0 },
+    billableToCustomer: { type: Boolean, default: true },
+    payableToCarrier: { type: Boolean, default: true },
+    recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    recordedAt: { type: Date, default: Date.now },
+  }],
 }, { timestamps: true });
 
 // Demo loads: globally unique load numbers within demo dataset.

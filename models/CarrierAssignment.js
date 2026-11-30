@@ -36,7 +36,7 @@ const carrierAssignmentSchema = new mongoose.Schema({
   assignedBy: { type: String, required: true },
   actorRole: {
     type: String,
-    enum: ['broker', 'compliance_officer', 'admin'],
+    enum: ['broker', 'broker_owner', 'broker_admin', 'operations_manager', 'compliance_officer', 'admin', 'carrier', 'carrier_owner', 'carrier_admin', 'dispatcher'],
     default: 'broker',
     required: true
   },

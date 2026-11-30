@@ -1,26 +1,20 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Session = require('../models/Session');
 
 /**
  * JWT authentication middleware.
  * - Reads Bearer token from Authorization header.
  * - Verifies signature with JWT_SECRET (never trusts client roles).
- * - Loads the user from the trusted User collection.
- * - Attaches req.user = { id, email, name, role }.
+ * - Loads the user from the trusted User collection & verifies active status.
+ * - Verifies session revocation (when `sid` claim present) and passwordChangedAt.
+ * - Attaches req.user = { id, email, name, role, sessionId, mfaVerified }.
  */
 
-// The demo secret is intentionally committed for local development only.
-// It must never be accepted in production, otherwise anyone could forge tokens.
 const DEV_FALLBACK_SECRET = 'development_jwt_secret_freight_broker_crm_2026';
 
 const isProduction = () => String(process.env.NODE_ENV || '').toLowerCase() === 'production';
 
-/**
- * Resolve the JWT signing secret.
- * - In production: JWT_SECRET is REQUIRED and must not be the demo default;
- *   an insecure/missing secret is a fatal misconfiguration, not a fallback.
- * - In development/test: falls back to the documented demo secret.
- */
 const getJwtSecret = () => {
   const secret = process.env.JWT_SECRET;
   if (isProduction()) {
@@ -83,11 +77,46 @@ const authenticateRequest = async (req, res, next, optional) => {
         code: 'USER_NOT_FOUND'
       });
     }
+
+    if (user.status && user.status !== 'active') {
+      return res.status(403).json({
+        success: false,
+        error: 'User account is not active',
+        code: 'ACCOUNT_INACTIVE'
+      });
+    }
+
+    // Check password change invalidation (JWT iat has 1s granularity)
+    if (user.passwordChangedAt && typeof payload.iat === 'number') {
+      const changedAtSec = Math.floor(user.passwordChangedAt.getTime() / 1000);
+      if (changedAtSec > payload.iat) {
+        return res.status(401).json({
+          success: false,
+          error: 'Session invalidated due to password change',
+          code: 'TOKEN_REVOKED'
+        });
+      }
+    }
+
+    // Enforce server-side session state if sid is attached to the token
+    if (payload.sid) {
+      const session = await Session.findById(payload.sid);
+      if (!session || session.revokedAt || session.expiresAt <= new Date()) {
+        return res.status(401).json({
+          success: false,
+          error: 'Session has been revoked or expired',
+          code: 'SESSION_REVOKED'
+        });
+      }
+    }
+
     req.user = {
       id: String(user._id),
       email: user.email,
       name: user.name,
-      role: user.role
+      role: user.role,
+      sessionId: payload.sid || null,
+      mfaVerified: Boolean(payload.mfa)
     };
     return next();
   } catch (error) {
@@ -95,13 +124,10 @@ const authenticateRequest = async (req, res, next, optional) => {
   }
 };
 
-const requireAuth = async (req, res, next) => {
-  return authenticateRequest(req, res, next, false);
-};
+const requireAuth = async (req, res, next) => authenticateRequest(req, res, next, false);
 
 const optionalAuth = (req, res, next) => authenticateRequest(req, res, next, true);
 
-// Role gate: only listed roles may proceed (roles from req.user, never body)
 const requireRole = (...allowedRoles) => (req, res, next) => {
   const role = req.user && req.user.role;
   if (!role || allowedRoles.indexOf(role) === -1) {

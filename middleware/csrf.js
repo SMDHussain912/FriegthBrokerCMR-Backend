@@ -76,10 +76,13 @@ function csrfProtectionMiddleware(req, res, next) {
     return next();
   }
   
-  // Skip health checks and public auth endpoints
+  // Skip health checks and pre-session / bearer-authenticated endpoints
   // Note: middleware is mounted at /api so req.path is relative to /api
-  const publicPaths = ['/health', '/auth/login', '/auth/register', '/auth/password/reset', '/auth/password/change'];
+  const publicPaths = ['/health', '/auth/login', '/auth/register', '/auth/mfa/verify', '/auth/password/reset', '/auth/password/change'];
   if (publicPaths.some(path => req.path.startsWith(path))) {
+    return next();
+  }
+  if (req.path === '/auth/refresh' && req.body && req.body.refreshToken && !req.cookies?.refreshToken) {
     return next();
   }
   

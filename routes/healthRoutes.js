@@ -1,20 +1,18 @@
 const express = require('express');
 const mongoose = require('mongoose');
+const { getObservabilityMetrics } = require('../middleware/observability');
+const { checkStorageHealth } = require('../services/storageService');
+
 const router = express.Router();
 
-/**
- * @route   GET /api/health
- * @desc    System health and database connectivity check
- * @access  Public
- */
-router.get('/', (req, res) => {
-  const dbStatusMap = {
-    0: 'disconnected',
-    1: 'connected',
-    2: 'connecting',
-    3: 'disconnecting'
-  };
+const DB_STATUS_MAP = {
+  0: 'disconnected',
+  1: 'connected',
+  2: 'connecting',
+  3: 'disconnecting',
+};
 
+router.get('/', (req, res) => {
   const dbState = mongoose.connection.readyState;
   const isHealthy = dbState === 1;
 
@@ -25,11 +23,41 @@ router.get('/', (req, res) => {
     timestamp: new Date().toISOString(),
     service: 'FreightBrokerCMR Backend API',
     database: {
-      status: dbStatusMap[dbState] || 'unknown',
-      name: mongoose.connection.name || 'none'
+      status: DB_STATUS_MAP[dbState] || 'unknown',
+      name: mongoose.connection.name || 'none',
     },
     version: '1.0.0',
-    environment: process.env.NODE_ENV || 'development'
+    environment: process.env.NODE_ENV || 'development',
+  });
+});
+
+router.get('/ready', async (req, res) => {
+  const dbReady = mongoose.connection.readyState === 1;
+  let storage = { healthy: true, provider: process.env.STORAGE_PROVIDER || 'local' };
+  try {
+    if (typeof checkStorageHealth === 'function') {
+      storage = await checkStorageHealth();
+    }
+  } catch (err) {
+    storage = { healthy: false, error: err.message };
+  }
+  const ready = dbReady && Boolean(storage.healthy !== false);
+  res.status(ready ? 200 : 503).json({
+    success: ready,
+    ready,
+    checks: {
+      database: { ready: dbReady, state: DB_STATUS_MAP[mongoose.connection.readyState] || 'unknown' },
+      storage,
+    },
+    timestamp: new Date().toISOString(),
+  });
+});
+
+router.get('/metrics', (req, res) => {
+  res.json({
+    success: true,
+    metrics: getObservabilityMetrics(),
+    timestamp: new Date().toISOString(),
   });
 });
 

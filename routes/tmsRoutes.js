@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { requireAuth } = require('../middleware/auth');
 const { requireCompanyContext } = require('../middleware/companyContext');
+const { enforceCompanyStatus } = require('../middleware/companyStatus');
 const tms = require('../services/tmsService');
 
 function handle(error, res, next) {
@@ -101,6 +102,14 @@ router.get('/exceptions', requireAuth, requireCompanyContext, wrap(async (req, r
 // Operational dashboard and reporting
 router.get('/dashboard', requireAuth, requireCompanyContext, wrap(async (req, res) => {
   res.json(await tms.dashboard(req));
+}));
+
+router.get('/dispatch-board', requireAuth, requireCompanyContext, wrap(async (req, res) => {
+  res.json(await tms.getDispatchCommandCenter(req, req.query));
+}));
+
+router.patch('/loads/:loadId/tracking', requireAuth, requireCompanyContext, enforceCompanyStatus(), wrap(async (req, res) => {
+  res.json(await tms.updateLoadTracking(req, req.params.loadId, req.body || {}));
 }));
 
 router.get('/reports/loads', requireAuth, requireCompanyContext, wrap(async (req, res) => {

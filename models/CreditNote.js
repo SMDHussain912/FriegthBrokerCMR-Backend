@@ -33,17 +33,17 @@ creditNoteSchema.index({ company: 1, creditNoteNumber: 1 }, { unique: true, name
 creditNoteSchema.index({ company: 1, status: 1 });
 creditNoteSchema.index({ company: 1, customer: 1, status: 1 });
 
-creditNoteSchema.pre('save', function(next) {
+creditNoteSchema.pre('validate', function(next) {
   let amount = 0;
   for (const item of this.lineItems || []) {
     const qty = Number(item.quantity || 0);
     const price = Number(item.unitPrice || 0);
-    item.amount = qty * price;
+    item.amount = Math.round(qty * price);
     amount += item.amount;
   }
   this.amount = amount;
   this.appliedAmount = Math.min(this.appliedAmount || 0, amount);
-  next();
+  if (typeof next === 'function') next();
 });
 
 creditNoteSchema.methods.balanceDue = function() {

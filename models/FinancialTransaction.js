@@ -43,7 +43,11 @@ financialTransactionSchema.index({ company: 1, transactionNumber: 1 }, { unique:
 financialTransactionSchema.statics.toMinorUnits = function(majorAmount, decimals = 2) { return Math.round(Number(majorAmount) * Math.pow(10, decimals)); };
 financialTransactionSchema.statics.toMajorUnits = function(minorAmount, decimals = 2) { return Number(minorAmount) / Math.pow(10, decimals); };
 financialTransactionSchema.statics.formatAmount = function(minorAmount, currency = 'USD', decimals = 2) { const major = this.toMajorUnits(minorAmount, decimals); return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(major); };
-financialTransactionSchema.statics.validatePrecision = function(amount, currency) { const currencyDecimals = { 'USD': 2, 'EUR': 2, 'GBP': 2, 'CAD': 2, 'AUD': 2, 'JPY': 0, 'KRW': 0, 'VND': 0, 'BHD': 3, 'KWD': 3, 'OMR': 3, 'JOD': 3 }; const decimals = currencyDecimals[currency?.toUpperCase()] || 2; const divisor = Math.pow(10, decimals); return Number(amount) % divisor === 0; };
+financialTransactionSchema.statics.validatePrecision = function(amount, currency) {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || !Number.isInteger(num)) return false;
+  return Boolean(currency ? String(currency).trim() : 'USD');
+};
 
 financialTransactionSchema.statics.createTransaction = async function(params) {
   const { company, type, currency = 'USD', amount, runningBalance, entityType, entityId, relatedEntityType, relatedEntityId, paymentMethod, paymentReference, paymentDate, sourceDocumentType, sourceDocumentId, sourceDocumentNumber, description, memo = '', createdBy, isDemoData = false } = params;
@@ -66,18 +70,43 @@ financialTransactionSchema.statics.getRunningBalance = async function(companyId,
 };
 
 financialTransactionSchema.statics.reverseTransaction = async function(params) {
-  const { transactionId, reversedBy, reason } = params;
-  const original = await this.findById(transactionId); if (!original) throw new Error('Transaction not found');
+  const { transactionId, reversedBy, reason, companyId } = params;
+  const { withTransaction } = require('../services/transactionHelper');
+  const filter = companyId ? { _id: transactionId, company: companyId } : { _id: transactionId };
+  const original = await this.findOne(filter);
+  if (!original) throw new Error('Transaction not found');
   if (original.status !== 'posted') throw new Error(`Cannot reverse transaction with status: ${original.status}`);
   if (original.reversedBy) throw new Error('Transaction already reversed');
-  const session = await mongoose.startSession(); session.startTransaction();
-  try {
+  return withTransaction(async (session) => {
     const currentBalance = await this.getRunningBalance(original.company, original.currency);
-    const reversalAmount = -original.amount; const newBalance = currentBalance + reversalAmount;
-    const reversal = await this.createTransaction({ company: original.company, type: 'adjustment_reversal', currency: original.currency, amount: reversalAmount, runningBalance: newBalance, entityType: original.entityType, entityId: original.entityId, relatedEntityType: original.entityType, relatedEntityId: original.entityId, description: `Reversal of ${original.transactionNumber}: ${original.description}`, memo: reason || 'Transaction reversed', createdBy: reversedBy, isDemoData: original.isDemoData, sourceDocumentType: 'Manual', sourceDocumentNumber: original.transactionNumber }, { session });
-    original.status = 'reversed'; original.reversedBy = reversal._id; original.reversalReason = reason; original.reversedAt = new Date(); await original.save({ session });
-    await session.commitTransaction(); return reversal;
-  } catch (error) { await session.abortTransaction(); throw error; } finally { await session.endSession(); }
+    const reversalAmount = -original.amount;
+    const newBalance = currentBalance + reversalAmount;
+    const createOpts = session ? { session } : {};
+    const saveOpts = session ? { session } : undefined;
+    const reversal = await this.createTransaction({
+      company: original.company,
+      type: 'adjustment_reversal',
+      currency: original.currency,
+      amount: reversalAmount,
+      runningBalance: newBalance,
+      entityType: original.entityType,
+      entityId: original.entityId,
+      relatedEntityType: original.entityType,
+      relatedEntityId: original.entityId,
+      description: `Reversal of ${original.transactionNumber}: ${original.description}`,
+      memo: reason || 'Transaction reversed',
+      createdBy: reversedBy,
+      isDemoData: original.isDemoData,
+      sourceDocumentType: 'Manual',
+      sourceDocumentNumber: original.transactionNumber
+    }, createOpts);
+    original.status = 'reversed';
+    original.reversedBy = reversal._id;
+    original.reversalReason = reason;
+    original.reversedAt = new Date();
+    await original.save(saveOpts);
+    return reversal;
+  });
 };
 
 financialTransactionSchema.statics.getEntityTransactions = async function(entityType, entityId, companyId) {

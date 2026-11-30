@@ -5,8 +5,8 @@
  * Prevents suspended companies from performing operational actions.
  */
 
-const ALLOWED_STATUSES_FOR_OPERATIONS = ['active', 'verified'];
-const READ_ONLY_STATUSES = ['pending', 'suspended'];
+const ALLOWED_STATUSES_FOR_OPERATIONS = ['active', 'verified', 'pending'];
+const READ_ONLY_STATUSES = ['suspended'];
 
 /**
  * Check if a company can perform operational actions

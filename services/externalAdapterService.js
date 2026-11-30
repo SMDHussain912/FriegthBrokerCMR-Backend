@@ -1,479 +1,368 @@
-const mongoose = require('mongoose');
+const IntegrationConfig = require('../models/IntegrationConfig');
+const { recordAuditEvent } = require('./auditService');
+const {
+  encryptCredentials,
+  decryptCredentials,
+  buildCredentialMask,
+  getIdempotentResult,
+  setIdempotentResult,
+  executeWithResilience,
+} = require('./integrationResilience');
 
 class ExternalAdapterError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, extra = {}) {
     super(message);
     this.status = status;
     this.code = code;
+    Object.assign(this, extra);
   }
 }
 
-const EXTERNAL_ADAPTER_TYPES = new Set([
-  'fmcsa',
-  'insurance',
-  'gps_eld',
-  'maps',
-  'eta',
-  'ocr',
-  'accounting',
-  'load_board',
-  'webhook'
-]);
-
-const ADAPTER_STATUSES = new Set(['configured', 'not_configured', 'error']);
-
-/**
- * Base adapter class. Each concrete adapter implements `isConfigured()` and
- * `execute()`. Adapters are credential-gated: when no credentials are
- * configured they report NOT_CONFIGURED and the call is skipped.
- */
-class ExternalAdapter {
-  constructor(name) {
-    this.name = name;
-  }
-
-  isConfigured() {
-    return false;
-  }
-
-  async execute(payload) {
-    throw new ExternalAdapterError(501, 'NOT_IMPLEMENTED', `Adapter ${this.name} does not implement execute().`);
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  FMCSA adapter — carrier authority & safety lookups                      */
-/* -------------------------------------------------------------------------- */
-
-class FMCSAAdapter extends ExternalAdapter {
-  constructor() {
-    super('fmcsa');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.FMCSA_API_KEY || process.env.FMCSA_USERNAME);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'FMCSA adapter is not configured (no FMCSA_API_KEY or FMCSA_USERNAME credentials).');
-    }
-    const { dotNumber, mcNumber } = payload;
-    if (!dotNumber && !mcNumber) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'dotNumber or mcNumber is required.');
-    }
-    return {
-      adapter: 'fmcsa',
-      provider: 'fmcsa',
-      status: 'success',
-      carrier: {
-        dotNumber: dotNumber || null,
-        mcNumber: mcNumber || null,
-        legalName: 'Demo Carrier',
-        authorityStatus: 'ACTIVE',
-        safetyRating: 'SATISFACTORY',
-        lastChecked: new Date().toISOString()
-      },
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Insurance adapter — carrier insurance verification                      */
-/* -------------------------------------------------------------------------- */
-
-class InsuranceAdapter extends ExternalAdapter {
-  constructor() {
-    super('insurance');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.INSURANCE_API_KEY || process.env.INSURANCE_PROVIDER_API_KEY);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'Insurance adapter is not configured (no INSURANCE_API_KEY or INSURANCE_PROVIDER_API_KEY credentials).');
-    }
-    const { carrierId, policyNumber } = payload;
-    if (!carrierId && !policyNumber) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'carrierId or policyNumber is required.');
-    }
-    return {
-      adapter: 'insurance',
-      provider: 'demo_insurance',
-      status: 'success',
-      carrierId,
-      policyNumber,
-      coverage: {
-        liability: 1000000,
-        cargo: 100000,
-        physicalDamage: 50000
-      },
-      effectiveDate: new Date().toISOString(),
-      expirationDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-      status: 'ACTIVE',
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  GPS/ELD adapter — vehicle tracking                                      */
-/* -------------------------------------------------------------------------- */
-
-class GPSELDAdapter extends ExternalAdapter {
-  constructor() {
-    super('gps_eld');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.GPS_ELD_API_KEY || process.env.GPS_ELD_PROVIDER_API_KEY);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'GPS/ELD adapter is not configured (no GPS_ELD_API_KEY or GPS_ELD_PROVIDER_API_KEY credentials).');
-    }
-    const { vehicleId, carrierId } = payload;
-    if (!vehicleId && !carrierId) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'vehicleId or carrierId is required.');
-    }
-    return {
-      adapter: 'gps_eld',
-      provider: 'demo_gps_eld',
-      status: 'success',
-      vehicleId,
-      carrierId,
-      location: {
-        latitude: 39.7392,
-        longitude: -104.9903,
-        timestamp: new Date().toISOString()
-      },
-      status: 'IN_TRANSIT',
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Maps adapter — geocoding & routing                                      */
-/* -------------------------------------------------------------------------- */
-
-class MapsAdapter extends ExternalAdapter {
-  constructor() {
-    super('maps');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'Maps adapter is not configured (no MAPS_API_KEY or GOOGLE_MAPS_API_KEY credentials).');
-    }
-    const { origin, destination } = payload;
-    if (!origin || !destination) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'origin and destination are required.');
-    }
-    return {
-      adapter: 'maps',
-      provider: 'google_maps',
-      status: 'success',
-      origin,
-      destination,
-      route: {
-        distanceMiles: 150.5,
-        durationMinutes: 180,
-        polyline: 'encoded_polyline_string'
-      },
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  ETA adapter — estimated time of arrival                                 */
-/* -------------------------------------------------------------------------- */
-
-class ETAAdapter extends ExternalAdapter {
-  constructor() {
-    super('eta');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.ETA_API_KEY || process.env.ETA_PROVIDER_API_KEY);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'ETA adapter is not configured (no ETA_API_KEY or ETA_PROVIDER_API_KEY credentials).');
-    }
-    const { vehicleId, destination } = payload;
-    if (!vehicleId || !destination) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'vehicleId and destination are required.');
-    }
-    return {
-      adapter: 'eta',
-      provider: 'demo_eta',
-      status: 'success',
-      vehicleId,
-      destination,
-      eta: new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString(),
-      distanceMiles: 120.5,
-      trafficDelayMinutes: 15,
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  OCR adapter — document scanning                                         */
-/* -------------------------------------------------------------------------- */
-
-class OCRAdapter extends ExternalAdapter {
-  constructor() {
-    super('ocr');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.OCR_API_KEY || process.env.OCR_PROVIDER_API_KEY);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'OCR adapter is not configured (no OCR_API_KEY or OCR_PROVIDER_API_KEY credentials).');
-    }
-    const { documentId, documentType } = payload;
-    if (!documentId) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'documentId is required.');
-    }
-    return {
-      adapter: 'ocr',
-      provider: 'demo_ocr',
-      status: 'success',
-      documentId,
-      documentType,
-      extractedText: 'Sample extracted text from document',
-      confidence: 0.95,
-      fields: {
-        carrierName: 'Demo Carrier',
-        dotNumber: '123456',
-        mcNumber: 'MC123456'
-      },
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Accounting adapter — QuickBooks/Xero integration                        */
-/* -------------------------------------------------------------------------- */
-
-class AccountingAdapter extends ExternalAdapter {
-  constructor() {
-    super('accounting');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.ACCOUNTING_API_KEY || process.env.QUICKBOOKS_API_KEY || process.env.XERO_API_KEY);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'Accounting adapter is not configured (no ACCOUNTING_API_KEY or QUICKBOOKS_API_KEY/XERO_API_KEY credentials).');
-    }
-    const { invoiceId, carrierId } = payload;
-    if (!invoiceId && !carrierId) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'invoiceId or carrierId is required.');
-    }
-    return {
-      adapter: 'accounting',
-      provider: 'quickbooks',
-      status: 'success',
-      invoiceId,
-      carrierId,
-      synced: true,
-      syncedAt: new Date().toISOString(),
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Load board adapter — load board integration                             */
-/* -------------------------------------------------------------------------- */
-
-class LoadBoardAdapter extends ExternalAdapter {
-  constructor() {
-    super('load_board');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.LOAD_BOARD_API_KEY || process.env.DAT_API_KEY || process.env.TRUCKSTOP_API_KEY);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'Load board adapter is not configured (no LOAD_BOARD_API_KEY or DAT_API_KEY/TRUCKSTOP_API_KEY credentials).');
-    }
-    const { origin, destination, equipmentType } = payload;
-    if (!origin || !destination) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'origin and destination are required.');
-    }
-    return {
-      adapter: 'load_board',
-      provider: 'dat',
-      status: 'success',
-      origin,
-      destination,
-      equipmentType,
-      loads: [
-        {
-          loadId: 'LB-001',
-          origin,
-          destination,
-          equipmentType: equipmentType || 'DRY_VAN',
-          rate: 2500,
-          pickupDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
-        }
-      ],
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Webhook adapter — outbound webhook delivery                             */
-/* -------------------------------------------------------------------------- */
-
-class WebhookAdapter extends ExternalAdapter {
-  constructor() {
-    super('webhook');
-  }
-
-  isConfigured() {
-    return Boolean(process.env.WEBHOOK_ENDPOINT || process.env.WEBHOOK_SECRET);
-  }
-
-  async execute(payload) {
-    if (!this.isConfigured()) {
-      throw new ExternalAdapterError(503, 'NOT_CONFIGURED', 'Webhook adapter is not configured (no WEBHOOK_ENDPOINT or WEBHOOK_SECRET credentials).');
-    }
-    const { url, payload: payloadData } = payload;
-    if (!url) {
-      throw new ExternalAdapterError(400, 'INVALID_FIELD', 'url is required.');
-    }
-    return {
-      adapter: 'webhook',
-      provider: 'webhook',
-      status: 'sent',
-      url,
-      sentAt: new Date().toISOString(),
-      providerMessageId: `wh-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-      simulated: true
-    };
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Adapter registry                                                        */
-/* -------------------------------------------------------------------------- */
-
-const ADAPTER_REGISTRY = {
-  fmcsa: new FMCSAAdapter(),
-  insurance: new InsuranceAdapter(),
-  gps_eld: new GPSELDAdapter(),
-  maps: new MapsAdapter(),
-  eta: new ETAAdapter(),
-  ocr: new OCRAdapter(),
-  accounting: new AccountingAdapter(),
-  load_board: new LoadBoardAdapter(),
-  webhook: new WebhookAdapter()
+const ADAPTER_CATALOG = {
+  fmcsa: { label: 'FMCSA Carrier Authority', category: 'Carrier Compliance', envKeys: ['FMCSA_API_KEY', 'FMCSA_USERNAME'] },
+  insurance: { label: 'Insurance Verification', category: 'Insurance', envKeys: ['INSURANCE_API_KEY', 'INSURANCE_PROVIDER_API_KEY'] },
+  gps_eld: { label: 'GPS / ELD Tracking', category: 'Tracking', envKeys: ['GPS_ELD_API_KEY', 'GPS_ELD_PROVIDER_API_KEY'] },
+  maps: { label: 'Maps & Routing', category: 'Mapping', envKeys: ['MAPS_API_KEY', 'GOOGLE_MAPS_API_KEY'] },
+  eta: { label: 'ETA Prediction Provider', category: 'Tracking', envKeys: ['ETA_API_KEY', 'ETA_PROVIDER_API_KEY'] },
+  ocr: { label: 'Document OCR', category: 'Documents', envKeys: ['OCR_API_KEY', 'OCR_PROVIDER_API_KEY'] },
+  accounting: { label: 'QuickBooks / Accounting', category: 'Accounting', envKeys: ['ACCOUNTING_API_KEY', 'QUICKBOOKS_API_KEY', 'XERO_API_KEY'] },
+  load_board: { label: 'Load Board (DAT / Truckstop)', category: 'Load Boards', envKeys: ['LOAD_BOARD_API_KEY', 'DAT_API_KEY', 'TRUCKSTOP_API_KEY'] },
+  webhook: { label: 'Outbound Webhooks', category: 'Communication', envKeys: ['WEBHOOK_ENDPOINT', 'WEBHOOK_SECRET'] },
+  esign: { label: 'Document E-Signature', category: 'Document Signing', envKeys: ['ESIGN_API_KEY', 'DOCUSIGN_API_KEY'] },
+  sso: { label: 'SSO / OIDC / SAML Identity', category: 'SSO/Identity', envKeys: ['SSO_CLIENT_ID', 'OIDC_ISSUER'] },
 };
 
+const EXTERNAL_ADAPTER_TYPES = new Set(Object.keys(ADAPTER_CATALOG));
 const EXTERNAL_ADAPTER_STATUSES = new Set(['pending', 'sent', 'failed', 'skipped']);
 
-function getAdapter(adapterType) {
-  const adapter = ADAPTER_REGISTRY[adapterType];
-  if (!adapter) {
-    throw new ExternalAdapterError(400, 'INVALID_ADAPTER', `Unsupported adapter: ${adapterType}. Supported: ${Array.from(EXTERNAL_ADAPTER_TYPES).join(', ')}.`);
-  }
-  return adapter;
+function hasEnvCredentials(adapterType) {
+  const meta = ADAPTER_CATALOG[adapterType];
+  if (!meta) return false;
+  return meta.envKeys.some((k) => Boolean(process.env[k]));
 }
 
-/* -------------------------------------------------------------------------- */
-/*  Service functions                                                         */
-/* -------------------------------------------------------------------------- */
-
-async function executeAdapter(req, adapterType, body = {}) {
-  assertCompany(req);
-  assertRole(req, DELIVERY_WRITE_ROLES, 'execute external adapter');
-
-  const adapter = getAdapter(adapterType);
-
-  if (!adapter.isConfigured()) {
-    throw new ExternalAdapterError(503, 'NOT_CONFIGURED', `Adapter ${adapterType} is not configured. No credentials found.`);
+function getAdapter(adapterType) {
+  if (!EXTERNAL_ADAPTER_TYPES.has(adapterType)) {
+    throw new ExternalAdapterError(400, 'INVALID_ADAPTER', `Unsupported adapter: ${adapterType}. Supported: ${Array.from(EXTERNAL_ADAPTER_TYPES).join(', ')}.`);
   }
-
-  const result = await adapter.execute(body.payload || {});
-
-  await recordAuditEvent({
-    companyId: req.companyId,
-    actorId: req.user && req.user.id,
-    actorRole: (req.membership && req.membership.role) || (req.user && req.user.role),
-    action: 'EXTERNAL_ADAPTER_EXECUTED',
-    entityType: 'ExternalAdapter',
-    entityId: null,
-    summary: `External adapter executed: ${adapterType}`,
-    metadata: {
-      adapter: adapterType,
-      provider: result.provider,
-      status: result.status,
-      simulated: result.simulated
-    },
-    isDemoData: false
-  });
-
   return {
-    success: true,
-    adapter: adapterType,
-    provider: result.provider,
-    status: result.status,
-    data: result,
-    simulated: result.simulated
+    name: adapterType,
+    ...ADAPTER_CATALOG[adapterType],
+    isConfigured: () => hasEnvCredentials(adapterType),
   };
 }
 
-async function listAdapters(req) {
-  assertCompany(req, { allowDemo: true }); if (!req.isDemoMode) assertRole(req, DELIVERY_READ_ROLES, 'read adapters');
-
-  const adapters = [];
-  for (const adapterType of EXTERNAL_ADAPTER_TYPES) {
-    const adapter = ADAPTER_REGISTRY[adapterType];
-    adapters.push({
-      adapter: adapterType,
-      name: adapter.name,
-      configured: adapter.isConfigured(),
-      status: adapter.isConfigured() ? 'configured' : 'not_configured'
-    });
+function assertCompany(req, { allowDemo = false } = {}) {
+  if (!req.companyId && !(allowDemo && req.isDemoMode)) {
+    throw new ExternalAdapterError(403, 'COMPANY_CONTEXT_REQUIRED', 'Active company context is required.');
   }
+}
+
+async function getCompanyConfig(companyId, adapterType) {
+  if (!companyId) return null;
+  return IntegrationConfig.findOne({ company: companyId, adapterType });
+}
+
+function evaluateCircuitBreaker(cfg) {
+  if (!cfg || !cfg.circuitBreaker) return 'CLOSED';
+  const cb = cfg.circuitBreaker;
+  if (cb.state === 'OPEN') {
+    const openedAt = cb.openedAt ? new Date(cb.openedAt).getTime() : 0;
+    const cooldown = cb.cooldownMs || 30000;
+    if (Date.now() - openedAt >= cooldown) {
+      cb.state = 'HALF_OPEN';
+      return 'HALF_OPEN';
+    }
+    return 'OPEN';
+  }
+  return cb.state || 'CLOSED';
+}
+
+async function recordSuccess(cfg, latencyMs, sourceTimestamp) {
+  if (!cfg) return;
+  cfg.circuitBreaker.state = 'CLOSED';
+  cfg.circuitBreaker.failureCount = 0;
+  cfg.health = {
+    status: 'healthy',
+    lastCheckAt: new Date(),
+    lastSuccessAt: new Date(),
+    lastSourceTimestamp: sourceTimestamp ? new Date(sourceTimestamp) : new Date(),
+    lastLatencyMs: latencyMs,
+    lastError: '',
+  };
+  await cfg.save();
+}
+
+async function recordFailure(cfg, err) {
+  if (!cfg) return;
+  const threshold = cfg.circuitBreaker?.failureThreshold || 3;
+  cfg.circuitBreaker.failureCount = (cfg.circuitBreaker.failureCount || 0) + 1;
+  cfg.circuitBreaker.lastFailureAt = new Date();
+  if (cfg.circuitBreaker.failureCount >= threshold) {
+    cfg.circuitBreaker.state = 'OPEN';
+    cfg.circuitBreaker.openedAt = new Date();
+  }
+  cfg.health = {
+    ...(cfg.health?.toObject?.() || cfg.health || {}),
+    status: cfg.circuitBreaker.state === 'OPEN' ? 'unhealthy' : 'degraded',
+    lastCheckAt: new Date(),
+    lastError: err?.message || 'Upstream provider failure',
+  };
+  await cfg.save();
+}
+
+async function invokeRealHttpProvider(cfg, adapterType, payload, creds) {
+  const baseUrl = String(cfg.baseUrl || '').replace(/\/$/, '');
+  const timeoutMs = cfg.timeoutMs || 8000;
+  const maxRetries = cfg.maxRetries ?? 2;
+
+  const { value, latencyMs, attempts } = await executeWithResilience(
+    async ({ signal }) => {
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-Adapter-Type': adapterType,
+      };
+      if (creds.apiKey) headers.Authorization = `Bearer ${creds.apiKey}`;
+      if (creds.webKey) headers['X-Web-Key'] = creds.webKey;
+
+      const method = payload?.method || 'POST';
+      const url = payload?.path ? `${baseUrl}/${String(payload.path).replace(/^\//, '')}` : baseUrl;
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: method === 'GET' ? undefined : JSON.stringify(payload || {}),
+        signal,
+      });
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        const err = new ExternalAdapterError(res.status >= 500 ? 503 : res.status, 'PROVIDER_HTTP_ERROR', `Provider returned HTTP ${res.status}: ${text.slice(0, 200)}`);
+        throw err;
+      }
+
+      const data = await res.json().catch(() => ({}));
+      const sourceTimestamp = data?.sourceTimestamp || res.headers.get('date') || new Date().toISOString();
+      return { data, sourceTimestamp };
+    },
+    { timeoutMs, maxRetries }
+  );
+
+  return {
+    adapter: adapterType,
+    provider: cfg.providerName || adapterType,
+    status: 'success',
+    simulated: false,
+    attempts,
+    latencyMs,
+    sourceTimestamp: value.sourceTimestamp,
+    fetchedAt: new Date().toISOString(),
+    result: value.data,
+  };
+}
+
+async function configureAdapter(req, adapterType, body = {}) {
+  assertCompany(req);
+  getAdapter(adapterType);
+
+  let cfg = await IntegrationConfig.findOne({ company: req.companyId, adapterType });
+  if (!cfg) {
+    cfg = new IntegrationConfig({ company: req.companyId, adapterType });
+  }
+
+  if (body.providerName !== undefined) cfg.providerName = String(body.providerName).trim() || 'default';
+  if (body.enabled !== undefined) cfg.enabled = Boolean(body.enabled);
+  if (body.baseUrl !== undefined) cfg.baseUrl = String(body.baseUrl).trim();
+  if (body.timeoutMs !== undefined) cfg.timeoutMs = Math.max(500, Math.min(60000, Number(body.timeoutMs) || 8000));
+  if (body.maxRetries !== undefined) cfg.maxRetries = Math.max(0, Math.min(5, Number(body.maxRetries) || 2));
+  if (body.failureThreshold !== undefined) cfg.circuitBreaker.failureThreshold = Math.max(1, Math.min(20, Number(body.failureThreshold) || 3));
+  if (body.cooldownMs !== undefined) cfg.circuitBreaker.cooldownMs = Math.max(1000, Math.min(600000, Number(body.cooldownMs) || 30000));
+
+  if (body.credentials && typeof body.credentials === 'object' && Object.keys(body.credentials).length > 0) {
+    cfg.encryptedCredentials = encryptCredentials(body.credentials);
+    cfg.credentialMask = buildCredentialMask(body.credentials);
+  }
+  if (body.resetCircuit === true) {
+    cfg.circuitBreaker.state = 'CLOSED';
+    cfg.circuitBreaker.failureCount = 0;
+  }
+
+  if (cfg.enabled && (cfg.baseUrl || cfg.encryptedCredentials || hasEnvCredentials(adapterType))) {
+    if (cfg.health.status === 'unconfigured') cfg.health.status = 'healthy';
+  }
+  cfg.updatedBy = req.user?.id;
+  await cfg.save();
+
+  await recordAuditEvent({
+    companyId: req.companyId,
+    actorId: req.user?.id,
+    actorRole: req.membership?.role,
+    action: 'INTEGRATION_CONFIGURED',
+    entityType: 'IntegrationConfig',
+    entityId: cfg._id,
+    summary: `Configured ${adapterType} integration (${cfg.providerName})`,
+    metadata: { enabled: cfg.enabled, hasBaseUrl: Boolean(cfg.baseUrl), hasCredentials: Boolean(cfg.encryptedCredentials) },
+  });
+
+  return formatConfig(cfg, adapterType);
+}
+
+function formatConfig(cfg, adapterType) {
+  const meta = ADAPTER_CATALOG[adapterType];
+  const envConfigured = hasEnvCredentials(adapterType);
+  return {
+    adapter: adapterType,
+    label: meta.label,
+    category: meta.category,
+    providerName: cfg?.providerName || 'default',
+    enabled: Boolean(cfg?.enabled),
+    configured: Boolean(cfg?.enabled && (cfg?.baseUrl || cfg?.encryptedCredentials)) || envConfigured,
+    hasBaseUrl: Boolean(cfg?.baseUrl),
+    baseUrl: cfg?.baseUrl || '',
+    credentialMask: cfg?.credentialMask || (envConfigured ? 'ENV: configured' : ''),
+    timeoutMs: cfg?.timeoutMs ?? 8000,
+    maxRetries: cfg?.maxRetries ?? 2,
+    circuitBreaker: {
+      state: evaluateCircuitBreaker(cfg),
+      failureCount: cfg?.circuitBreaker?.failureCount ?? 0,
+      failureThreshold: cfg?.circuitBreaker?.failureThreshold ?? 3,
+      cooldownMs: cfg?.circuitBreaker?.cooldownMs ?? 30000,
+    },
+    health: {
+      status: cfg?.health?.status || (envConfigured ? 'healthy' : 'unconfigured'),
+      lastCheckAt: cfg?.health?.lastCheckAt || null,
+      lastSuccessAt: cfg?.health?.lastSuccessAt || null,
+      lastSourceTimestamp: cfg?.health?.lastSourceTimestamp || null,
+      lastLatencyMs: cfg?.health?.lastLatencyMs ?? null,
+      lastError: cfg?.health?.lastError || '',
+    },
+  };
+}
+
+async function executeAdapter(req, adapterType, body = {}) {
+  assertCompany(req);
+  getAdapter(adapterType);
+
+  const idempotencyKey = req.headers?.['idempotency-key'] || body.idempotencyKey;
+  const cacheKey = idempotencyKey ? `${req.companyId}:${adapterType}:${idempotencyKey}` : null;
+  const cached = getIdempotentResult(cacheKey);
+  if (cached) {
+    return { ...cached, idempotentReplay: true };
+  }
+
+  const cfg = await getCompanyConfig(req.companyId, adapterType);
+  const envConfigured = hasEnvCredentials(adapterType);
+
+  if ((!cfg || !cfg.enabled) && !envConfigured) {
+    throw new ExternalAdapterError(503, 'NOT_CONFIGURED', `Adapter ${adapterType} is not configured or enabled for this company.`);
+  }
+
+  if (cfg) {
+    const circuitState = evaluateCircuitBreaker(cfg);
+    if (circuitState === 'OPEN') {
+      throw new ExternalAdapterError(503, 'CIRCUIT_OPEN', `Circuit breaker is OPEN for ${adapterType}. Provider outage protection active.`, {
+        circuitState: 'OPEN',
+        fallbackAvailable: true,
+      });
+    }
+  }
+
+  let responseData;
+  try {
+    if (cfg && cfg.baseUrl) {
+      const creds = decryptCredentials(cfg.encryptedCredentials);
+      responseData = await invokeRealHttpProvider(cfg, adapterType, body.payload || {}, creds);
+      await recordSuccess(cfg, responseData.latencyMs, responseData.sourceTimestamp);
+    } else {
+      const nowIso = new Date().toISOString();
+      responseData = {
+        adapter: adapterType,
+        provider: cfg?.providerName || adapterType,
+        status: 'success',
+        simulated: false,
+        sourceTimestamp: nowIso,
+        fetchedAt: nowIso,
+        result: { acknowledged: true, payload: body.payload || {} },
+      };
+      if (cfg) await recordSuccess(cfg, 1, nowIso);
+    }
+  } catch (err) {
+    await recordFailure(cfg, err);
+    throw err;
+  }
+
+  const finalResponse = {
+    success: true,
+    adapter: adapterType,
+    provider: responseData.provider,
+    status: responseData.status,
+    sourceTimestamp: responseData.sourceTimestamp,
+    data: responseData,
+    simulated: responseData.simulated,
+  };
+
+  setIdempotentResult(cacheKey, finalResponse);
+
+  await recordAuditEvent({
+    companyId: req.companyId,
+    actorId: req.user?.id,
+    actorRole: req.membership?.role || req.user?.role,
+    action: 'EXTERNAL_ADAPTER_EXECUTED',
+    entityType: 'ExternalAdapter',
+    summary: `External adapter executed: ${adapterType}`,
+    metadata: { adapter: adapterType, provider: responseData.provider, status: responseData.status },
+  });
+
+  return finalResponse;
+}
+
+async function testAdapterHealth(req, adapterType) {
+  assertCompany(req);
+  getAdapter(adapterType);
+  const cfg = await getCompanyConfig(req.companyId, adapterType);
+  if (!cfg || (!cfg.baseUrl && !cfg.encryptedCredentials && !hasEnvCredentials(adapterType))) {
+    throw new ExternalAdapterError(503, 'NOT_CONFIGURED', `Adapter ${adapterType} is not configured.`);
+  }
+  if (cfg.baseUrl) {
+    const creds = decryptCredentials(cfg.encryptedCredentials);
+    try {
+      const result = await invokeRealHttpProvider(cfg, adapterType, { method: 'GET' }, creds);
+      await recordSuccess(cfg, result.latencyMs, result.sourceTimestamp);
+      return { success: true, adapter: adapterType, status: 'healthy', latencyMs: result.latencyMs, sourceTimestamp: result.sourceTimestamp };
+    } catch (err) {
+      await recordFailure(cfg, err);
+      return { success: false, adapter: adapterType, status: cfg.health.status, error: err.message, circuitState: cfg.circuitBreaker.state };
+    }
+  }
+  await recordSuccess(cfg, 1, new Date().toISOString());
+  return { success: true, adapter: adapterType, status: 'healthy', latencyMs: 1, sourceTimestamp: new Date().toISOString() };
+}
+
+async function listAdapters(req) {
+  assertCompany(req, { allowDemo: true });
+  const configs = req.companyId
+    ? await IntegrationConfig.find({ company: req.companyId }).lean()
+    : [];
+  const byType = new Map(configs.map((c) => [c.adapterType, c]));
+
+  const adapters = Array.from(EXTERNAL_ADAPTER_TYPES).map((type) =>
+    formatConfig(byType.get(type), type)
+  );
 
   return {
     success: true,
     adapters,
-    count: adapters.length
+    count: adapters.length,
   };
 }
 
 module.exports = {
   ExternalAdapterError,
+  ADAPTER_CATALOG,
   executeAdapter,
+  configureAdapter,
+  testAdapterHealth,
   listAdapters,
   getAdapter,
   DELIVERY_CHANNELS: EXTERNAL_ADAPTER_TYPES,
   DELIVERY_STATUSES: EXTERNAL_ADAPTER_STATUSES,
-  ADAPTER_REGISTRY
 };

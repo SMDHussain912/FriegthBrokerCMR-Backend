@@ -25,7 +25,7 @@ const MODEL_MAP = {
 };
 
 const CSV_HEADER_MAP = {
-  invoices: ['creditNoteNumber','customer','status','currency','amount','paidAmount','balanceDue','issueDate','dueDate','notes'],
+  invoices: ['invoiceNumber','customer','status','currency','amount','paidAmount','balanceDue','issueDate','dueDate','notes'],
   payables: ['payableNumber','carrier','status','currency','amount','paidAmount','balanceDue','issueDate','dueDate','notes'],
   expenses: ['expenseNumber','carrierId','status','currency','amount','paidAmount','balanceDue','issueDate','dueDate','notes'],
   'credit-notes': ['creditNoteNumber','customer','originalInvoice','status','currency','amount','appliedAmount','balanceDue','issueDate','dueDate','reason','notes'],
