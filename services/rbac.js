@@ -279,7 +279,6 @@ const ROLE_PERMISSIONS = {
 
 function getEffectiveRole(req) {
   if (req?.membership?.role) return req.membership.role;
-  if (req?.isDemoMode && req?.user?.role) return req.user.role;
   return null;
 }
 
@@ -330,6 +329,13 @@ function requirePermissions(...requiredPermissions) {
   return (req, res, next) => {
     const role = getEffectiveRole(req);
     if (!role) {
+      if (req?.isDemoMode) {
+        return res.status(403).json({
+          success: false,
+          error: 'Demo mode is not allowed for this operation',
+          code: 'DEMO_NOT_ALLOWED',
+        });
+      }
       return res.status(403).json({
         success: false,
         error: 'Company membership context required',
@@ -410,6 +416,7 @@ function canPerformAction(req, action, resource, options = {}) {
 module.exports = {
   PERMISSIONS,
   ROLE_PERMISSIONS,
+  getEffectiveRole,
   roleHasPermission,
   roleHasAnyPermission,
   roleHasAllPermissions,

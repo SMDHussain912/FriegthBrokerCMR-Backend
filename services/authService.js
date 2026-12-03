@@ -1,9 +1,14 @@
 const crypto = require('crypto');
+const bcrypt = require('bcrypt');
 const speakeasy = require('speakeasy');
 const User = require('../models/User');
 const Session = require('../models/Session');
 const { signToken, getJwtSecret } = require('../middleware/auth');
 const { recordAuditEvent } = require('./auditService');
+const { getMfaEncryptionKey, encryptSecretText, decryptSecretText } = require('./cryptoUtils');
+const { getTrustedClientIp } = require('../middleware/rateLimiter');
+
+const DUMMY_BCRYPT_HASH = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8d7E2r8Y9fQ4hU7P4w6hM5cK2sZ1K2';
 
 /**
  * Auth Service - Centralized authentication and session management
@@ -73,10 +78,8 @@ function parseDeviceInfo(userAgent) {
  * @returns {string} Client IP
  */
 function getClientIp(req) {
-  return req.headers['x-forwarded-for']?.split(',')[0]?.trim() 
-    || req.headers['x-real-ip'] 
-    || req.socket?.remoteAddress 
-    || 'unknown';
+  if (!req) return 'unknown';
+  return getTrustedClientIp(req) || 'unknown';
 }
 
 /**
@@ -89,21 +92,8 @@ async function authenticate(params) {
 
   const user = await User.findOne({ email: email.toLowerCase() }).select('+passwordHash');
   if (!user) {
+    await bcrypt.compare(String(password || ''), DUMMY_BCRYPT_HASH);
     return { success: false, code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' };
-  }
-
-  // Check account status
-  if (user.status !== 'active') {
-    let message = 'Account is not active';
-    if (user.status === 'suspended') message = 'Account has been suspended';
-    else if (user.status === 'pending_verification') message = 'Account pending verification';
-    else if (user.status === 'deleted') message = 'Account has been deleted';
-    return { success: false, code: 'ACCOUNT_INACTIVE', message };
-  }
-
-  // Demo accounts disabled in production
-  if (user.isDemoData && String(process.env.NODE_ENV || '').toLowerCase() === 'production') {
-    return { success: false, code: 'DEMO_ACCOUNT_DISABLED', message: 'Demo accounts are disabled in this environment' };
   }
 
   const ok = await user.verifyPassword(password);
@@ -117,6 +107,16 @@ async function authenticate(params) {
       severity: 'warning',
       metadata: { email, ipAddress, userAgent }
     });
+    return { success: false, code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' };
+  }
+
+  // Demo accounts disabled in production (checked only after valid credentials)
+  if (user.isDemoData && String(process.env.NODE_ENV || '').toLowerCase() === 'production') {
+    return { success: false, code: 'DEMO_ACCOUNT_DISABLED', message: 'Demo accounts are disabled in this environment' };
+  }
+
+  // Check account status only after valid password verification
+  if (user.status !== 'active') {
     return { success: false, code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' };
   }
 
@@ -275,7 +275,7 @@ async function verifyMfa(params) {
     return { success: false, code: 'SESSION_NOT_FOUND', message: 'Session not found or revoked' };
   }
 
-  const user = await User.findById(session.user).select('+mfaSecret +mfaBackupCodes');
+  const user = await User.findById(session.user).select('+mfaSecret +mfaBackupCodes +mfaLastUsedStep');
   if (!user || !user.mfaEnabled) {
     return { success: false, code: 'MFA_NOT_ENABLED', message: 'MFA is not enabled for this user' };
   }
@@ -283,13 +283,23 @@ async function verifyMfa(params) {
   let verified = false;
 
   if (method === 'totp') {
-    // Verify TOTP
-    verified = speakeasy.totp.verify({
-      secret: user.mfaSecret,
+    const plainSecret = decryptSecretText(user.mfaSecret, getMfaEncryptionKey());
+    const delta = speakeasy.totp.verifyDelta({
+      secret: plainSecret,
       encoding: 'base32',
       token: code,
-      window: 1 // Allow 1 step before/after
+      window: 1
     });
+    if (delta !== null && delta !== undefined) {
+      const currentStep = Math.floor(Date.now() / 30000);
+      const matchedStep = currentStep + (delta.delta || 0);
+      if (user.mfaLastUsedStep !== null && user.mfaLastUsedStep !== undefined && matchedStep <= user.mfaLastUsedStep) {
+        return { success: false, code: 'MFA_CODE_REPLAYED', message: 'TOTP code has already been used' };
+      }
+      user.mfaLastUsedStep = matchedStep;
+      await user.save();
+      verified = true;
+    }
   } else if (method === 'backup_code') {
     // Verify backup code
     verified = user.verifyMfaBackupCode(code);
@@ -315,7 +325,10 @@ async function verifyMfa(params) {
     return { success: false, code: 'INVALID_MFA_CODE', message: 'Invalid MFA code' };
   }
 
-  // Update session as MFA verified
+  // Update session as MFA verified and rotate a fresh refresh token for the caller
+  const rotatedRefreshToken = Session.generateToken();
+  session.previousRefreshTokenHash = session.refreshTokenHash;
+  session.refreshTokenHash = Session.hashToken(rotatedRefreshToken);
   session.mfaVerified = true;
   session.mfaMethod = method;
   await session.save();
@@ -336,7 +349,7 @@ async function verifyMfa(params) {
   return {
     success: true,
     accessToken,
-    refreshToken: null, // Don't return refresh token here - client already has it
+    refreshToken: rotatedRefreshToken,
     user: user.toSafeJSON(),
     session: session.toSafeJSON ? session.toSafeJSON() : session
   };
@@ -474,8 +487,8 @@ async function setupMfa(params) {
     length: 32
   });
 
-  // Store secret temporarily (not enabled until verified)
-  user.mfaSecret = secret.base32;
+  // Store secret encrypted at rest (not enabled until verified)
+  user.mfaSecret = encryptSecretText(secret.base32, getMfaEncryptionKey());
   await user.save();
 
   // Generate backup codes
@@ -498,22 +511,29 @@ async function setupMfa(params) {
 async function confirmMfaSetup(params) {
   const { userId, code } = params;
 
-  const user = await User.findById(userId).select('+mfaSecret');
+  const user = await User.findById(userId).select('+mfaSecret +mfaLastUsedStep');
   if (!user || !user.mfaSecret) {
     return { success: false, code: 'MFA_SETUP_NOT_STARTED', message: 'MFA setup not initiated' };
   }
 
-  const verified = speakeasy.totp.verify({
-    secret: user.mfaSecret,
+  const plainSecret = decryptSecretText(user.mfaSecret, getMfaEncryptionKey());
+  const delta = speakeasy.totp.verifyDelta({
+    secret: plainSecret,
     encoding: 'base32',
     token: code,
     window: 1
   });
 
-  if (!verified) {
+  if (delta === null || delta === undefined) {
     return { success: false, code: 'INVALID_MFA_CODE', message: 'Invalid MFA code' };
   }
 
+  const matchedStep = Math.floor(Date.now() / 30000) + (delta.delta || 0);
+  if (user.mfaLastUsedStep !== null && user.mfaLastUsedStep !== undefined && matchedStep <= user.mfaLastUsedStep) {
+    return { success: false, code: 'MFA_CODE_REPLAYED', message: 'TOTP code has already been used' };
+  }
+
+  user.mfaLastUsedStep = matchedStep;
   user.mfaEnabled = true;
   user.mfaVerifiedAt = new Date();
   await user.save();
@@ -666,13 +686,9 @@ async function requestPasswordReset(params) {
   const { email } = params;
 
   const user = await User.findOne({ email: email.toLowerCase() });
-  if (!user) {
-    // Never reveal whether email exists
+  if (!user || user.status !== 'active') {
+    // Never reveal whether email exists or account status
     return { success: true, message: 'If an account exists, a reset token has been issued via email.' };
-  }
-
-  if (user.status !== 'active') {
-    return { success: false, code: 'ACCOUNT_INACTIVE', message: 'Account is not active' };
   }
 
   const token = crypto.randomBytes(32).toString('hex');
@@ -838,9 +854,9 @@ async function trustDevice(params) {
  * @returns {Promise<Object>}
  */
 async function untrustDevice(params) {
-  const { sessionId } = params;
+  const { sessionId, userId } = params;
 
-  const session = await Session.untrustDevice({ sessionId });
+  const session = await Session.untrustDevice({ sessionId, userId });
   
   await recordAuditEvent({
     action: 'DEVICE_UNTRUSTED',
@@ -981,6 +997,75 @@ async function deleteAccount({ userId, password, confirm = false }) {
   return { success: true, message: 'Account deleted successfully' };
 }
 
+async function requestEmailVerification(params) {
+  const { userId } = params;
+  const user = await User.findById(userId);
+  if (!user) {
+    return { success: false, code: 'USER_NOT_FOUND', message: 'User not found' };
+  }
+  if (user.emailVerified) {
+    return { success: true, alreadyVerified: true, message: 'Email is already verified.' };
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  user.emailVerificationToken = crypto.createHash('sha256').update(token).digest('hex');
+  user.emailVerificationExpires = new Date(Date.now() + 60 * 60 * 1000);
+  await user.save();
+
+  const emailService = require('./emailService');
+  await emailService.sendVerificationEmail({
+    to: user.email,
+    name: user.name,
+    verificationToken: token,
+    expiresMinutes: 60,
+  });
+
+  await recordAuditEvent({
+    action: 'EMAIL_VERIFICATION_REQUESTED',
+    entityType: 'User',
+    entityId: user._id,
+    actor: user,
+    summary: `Email verification requested for ${user.email}`,
+    severity: 'info',
+  });
+
+  return { success: true, message: 'Verification email sent.' };
+}
+
+async function confirmEmailVerification(params) {
+  const { token } = params;
+  if (!token || typeof token !== 'string') {
+    return { success: false, code: 'TOKEN_REQUIRED', message: 'Verification token is required' };
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
+  const user = await User.findOne({
+    emailVerificationToken: tokenHash,
+    emailVerificationExpires: { $gt: new Date() },
+  }).select('+emailVerificationToken +emailVerificationExpires');
+
+  if (!user) {
+    return { success: false, code: 'INVALID_VERIFICATION_TOKEN', message: 'Invalid or expired verification token' };
+  }
+
+  user.emailVerified = true;
+  user.emailVerifiedAt = new Date();
+  user.emailVerificationToken = undefined;
+  user.emailVerificationExpires = undefined;
+  await user.save();
+
+  await recordAuditEvent({
+    action: 'EMAIL_VERIFIED',
+    entityType: 'User',
+    entityId: user._id,
+    actor: user,
+    summary: `Email verified for ${user.email}`,
+    severity: 'info',
+  });
+
+  return { success: true, user: user.toSafeJSON(), message: 'Email verified successfully.' };
+}
+
 module.exports = {
   authenticate,
   verifyMfa,
@@ -995,6 +1080,8 @@ module.exports = {
   changePassword,
   requestPasswordReset,
   confirmPasswordReset,
+  requestEmailVerification,
+  confirmEmailVerification,
   addPasskey,
   removePasskey,
   trustDevice,

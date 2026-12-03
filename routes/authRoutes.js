@@ -7,6 +7,7 @@ const authService = require('../services/authService');
 const User = require('../models/User');
 const Session = require('../models/Session');
 const { recordAuditEvent } = require('../services/auditService');
+const { getTrustedClientIp } = require('../middleware/rateLimiter');
 
 /**
  * @route   POST /api/auth/login
@@ -35,7 +36,7 @@ router.post('/login', async (req, res, next) => {
       companyId,
       deviceId,
       userAgent: req.headers['user-agent'],
-      ipAddress: req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.socket?.remoteAddress,
+      ipAddress: getTrustedClientIp(req),
       rememberMe,
       req
     });
@@ -278,7 +279,7 @@ router.post('/sessions/:sessionId/trust', requireAuth, requireCompanyContext, as
 router.delete('/sessions/:sessionId/trust', requireAuth, requireCompanyContext, async (req, res, next) => {
   try {
     const { sessionId } = req.params;
-    const result = await authService.untrustDevice({ sessionId });
+    const result = await authService.untrustDevice({ sessionId, userId: req.user.id });
     return res.json(result);
   } catch (error) {
     return next(error);
@@ -545,9 +546,48 @@ router.post('/register', async (req, res, next) => {
     }
 
     const passwordHash = await User.hashPassword(password);
-    const user = await User.create({ name: String(name).trim(), email: emailValue, passwordHash, role: 'broker' });
-    const token = require('../middleware/auth').signToken(user);
-    return res.status(201).json({ success: true, token, user: user.toSafeJSON() });
+    const user = await User.create({
+      name: String(name).trim(),
+      email: emailValue,
+      passwordHash,
+      role: 'broker',
+      emailVerified: false
+    });
+    try {
+      await authService.requestEmailVerification({ userId: user._id });
+    } catch {
+      // Non-fatal during registration if email transport is not configured in dev
+    }
+    return res.status(201).json({
+      success: true,
+      user: user.toSafeJSON(),
+      message: 'Account created. Please verify your email and sign in.'
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/email/verify/request', requireAuth, async (req, res, next) => {
+  try {
+    const result = await authService.requestEmailVerification({ userId: req.user.id });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/email/verify/confirm', async (req, res, next) => {
+  try {
+    const { token } = req.body || {};
+    const result = await authService.confirmEmailVerification({ token });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
   } catch (error) {
     return next(error);
   }

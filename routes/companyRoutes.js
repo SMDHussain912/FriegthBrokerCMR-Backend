@@ -12,7 +12,7 @@ const { recordAuditEvent, listAuditEvents } = require('../services/auditService'
 const { createInvitation, listInvitations, revokeInvitation, acceptInvitation, InvitationError } = require('../services/invitationService');
 
 const MANAGE_ROLES = new Set(['broker_owner', 'broker_admin', 'carrier_owner', 'carrier_admin', 'platform_admin']);
-const COMPANY_TYPES = new Set(['brokerage', 'carrier', 'platform']);
+const SELF_SERVICE_COMPANY_TYPES = new Set(['brokerage', 'carrier']);
 const MEMBER_ROLES_BY_COMPANY_TYPE = {
   brokerage: new Set(['broker_owner', 'broker_admin', 'broker', 'operations_manager', 'compliance_officer', 'finance', 'viewer']),
   carrier: new Set(['carrier_owner', 'carrier_admin', 'dispatcher', 'driver', 'viewer']),
@@ -142,8 +142,22 @@ router.post('/', requireAuth, async (req, res, next) => {
     if (!name) {
       return res.status(400).json({ success: false, error: 'Company name is required', code: 'REQUIRED_FIELD' });
     }
+    if (!req.user.emailVerified) {
+      return res.status(403).json({
+        success: false,
+        error: 'Verified email is required before creating a company.',
+        code: 'EMAIL_VERIFICATION_REQUIRED'
+      });
+    }
     const type = typeof body.type === 'string' ? body.type.trim().toLowerCase() : 'brokerage';
-    if (!COMPANY_TYPES.has(type)) {
+    if (type === 'platform') {
+      return res.status(403).json({
+        success: false,
+        error: 'Platform companies cannot be created via self-service.',
+        code: 'PLATFORM_COMPANY_FORBIDDEN'
+      });
+    }
+    if (!SELF_SERVICE_COMPANY_TYPES.has(type)) {
       return res.status(400).json({ success: false, error: 'Invalid company type', code: 'INVALID_FIELD' });
     }
     const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 40) || 'company';
@@ -155,7 +169,7 @@ router.post('/', requireAuth, async (req, res, next) => {
       owner: req.user.id,
       createdBy: req.user.id
     });
-    const ownerRole = type === 'carrier' ? 'carrier_owner' : type === 'platform' ? 'platform_admin' : 'broker_owner';
+    const ownerRole = type === 'carrier' ? 'carrier_owner' : 'broker_owner';
     const membership = await Membership.create({
       user: req.user.id,
       company: company._id,

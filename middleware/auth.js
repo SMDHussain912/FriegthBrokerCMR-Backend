@@ -1,17 +1,19 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const User = require('../models/User');
 const Session = require('../models/Session');
+const { isPlaceholderSecret } = require('../services/cryptoUtils');
 
 /**
  * JWT authentication middleware.
  * - Reads Bearer token from Authorization header.
- * - Verifies signature with JWT_SECRET (never trusts client roles).
+ * - Verifies HS256 signature with JWT_SECRET (never trusts client roles).
  * - Loads the user from the trusted User collection & verifies active status.
  * - Verifies session revocation (when `sid` claim present) and passwordChangedAt.
- * - Attaches req.user = { id, email, name, role, sessionId, mfaVerified }.
+ * - Attaches req.user = { id, email, name, role, emailVerified, sessionId, mfaVerified }.
  */
 
-const DEV_FALLBACK_SECRET = 'development_jwt_secret_freight_broker_crm_2026';
+let ephemeralTestSecret = null;
 
 const isProduction = () => String(process.env.NODE_ENV || '').toLowerCase() === 'production';
 
@@ -21,20 +23,27 @@ const getJwtSecret = () => {
     if (!secret || !secret.trim()) {
       throw new Error('FATAL: JWT_SECRET must be set in production');
     }
-    if (secret === DEV_FALLBACK_SECRET) {
-      throw new Error('FATAL: the demo JWT_SECRET must not be used in production');
+    if (isPlaceholderSecret(secret)) {
+      throw new Error('FATAL: placeholder JWT_SECRET must not be used in production');
     }
-    if (secret.length < 32) {
+    if (secret.trim().length < 32) {
       throw new Error('FATAL: JWT_SECRET must be at least 32 characters in production');
     }
+    return secret.trim();
   }
-  return secret && secret.trim() ? secret : DEV_FALLBACK_SECRET;
+  if (secret && secret.trim()) {
+    return secret.trim();
+  }
+  if (!ephemeralTestSecret) {
+    ephemeralTestSecret = crypto.randomBytes(48).toString('hex');
+  }
+  return ephemeralTestSecret;
 };
 
 const signToken = (user) => jwt.sign(
   { sub: String(user._id), email: user.email, role: user.role },
   getJwtSecret(),
-  { expiresIn: '12h' }
+  { algorithm: 'HS256', expiresIn: '12h' }
 );
 
 const authenticateRequest = async (req, res, next, optional) => {
@@ -59,7 +68,7 @@ const authenticateRequest = async (req, res, next, optional) => {
     return next(secretError);
   }
   try {
-    payload = jwt.verify(parts[1], secret);
+    payload = jwt.verify(parts[1], secret, { algorithms: ['HS256'] });
   } catch (error) {
     return res.status(401).json({
       success: false,
@@ -115,6 +124,7 @@ const authenticateRequest = async (req, res, next, optional) => {
       email: user.email,
       name: user.name,
       role: user.role,
+      emailVerified: Boolean(user.emailVerified),
       sessionId: payload.sid || null,
       mfaVerified: Boolean(payload.mfa)
     };
@@ -140,4 +150,4 @@ const requireRole = (...allowedRoles) => (req, res, next) => {
   return next();
 };
 
-module.exports = { requireAuth, optionalAuth, requireRole, signToken, getJwtSecret, DEV_FALLBACK_SECRET };
+module.exports = { requireAuth, optionalAuth, requireRole, signToken, getJwtSecret };

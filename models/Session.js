@@ -94,7 +94,7 @@ const sessionSchema = new mongoose.Schema({
   },
   mfaMethod: {
     type: String,
-    enum: ['totp', 'passkey', 'recovery_code', 'none'],
+    enum: ['totp', 'passkey', 'backup_code', 'recovery_code', 'none'],
     default: 'none'
   },
   // Session lifecycle
@@ -119,7 +119,7 @@ const sessionSchema = new mongoose.Schema({
   },
   revokedReason: {
     type: String,
-    enum: ['user_logout', 'password_change', 'password_reset', 'mfa_change', 'account_suspended', 'admin_revoke', 'security_breach', 'token_reuse_detected', 'expired'],
+    enum: ['user_logout', 'user_revoke', 'password_change', 'password_reset', 'mfa_change', 'account_suspended', 'admin_revoke', 'security_breach', 'token_reuse_detected', 'expired'],
     default: 'user_logout'
   },
   // Rotation tracking
@@ -218,15 +218,28 @@ sessionSchema.statics.createSession = async function(params) {
  */
 sessionSchema.statics.verifyAndRotate = async function(params) {
   const { refreshToken, deviceId, userAgent, ipAddress } = params;
-  
+
   const refreshTokenHash = this.hashToken(refreshToken);
-  
+
   const session = await this.findOne({
     refreshTokenHash,
     revokedAt: { $exists: false }
-  });
+  }).select('+refreshTokenHash +previousRefreshTokenHash');
 
   if (!session) {
+    // Reuse detection: check if a previously rotated token was replayed
+    const reused = await this.findOne({
+      previousRefreshTokenHash: refreshTokenHash,
+      revokedAt: { $exists: false }
+    }).select('_id tokenFamily');
+
+    if (reused) {
+      await this.updateMany(
+        { tokenFamily: reused.tokenFamily, revokedAt: { $exists: false } },
+        { $set: { revokedAt: new Date(), revokedReason: 'token_reuse_detected' } }
+      );
+      return { success: false, code: 'TOKEN_REUSE_DETECTED', message: 'Refresh token reuse detected. Session family revoked.' };
+    }
     return { success: false, code: 'SESSION_NOT_FOUND', message: 'Session not found or already revoked' };
   }
 
@@ -240,36 +253,44 @@ sessionSchema.statics.verifyAndRotate = async function(params) {
     return { success: false, code: 'MAX_ROTATIONS_EXCEEDED', message: 'Maximum token rotations exceeded, please re-authenticate' };
   }
 
-  // Check device binding (optional but recommended)
-  if (deviceId && session.deviceId !== deviceId) {
-    // Log suspicious activity but allow (could be legitimate device change)
-    console.warn(`Device mismatch for session ${session._id}: expected ${session.deviceId}, got ${deviceId}`);
-  }
-
-  // Reuse detection: check if this token was already used
-  // In a real implementation, you'd track used tokens in a separate collection
-  // For now, we use the tokenFamily chain to detect reuse
-  
-  // Generate new token
+  // Generate new token and rotate atomically
   const newRefreshToken = this.generateToken();
   const newRefreshTokenHash = this.hashToken(newRefreshToken);
 
-  // Store previous hash for reuse detection
-  session.previousRefreshTokenHash = session.refreshTokenHash;
-  session.refreshTokenHash = newRefreshTokenHash;
-  session.rotationCount += 1;
-  session.lastUsedAt = new Date();
-  
-  // Update device info if provided
-  if (userAgent) session.userAgent = userAgent;
-  if (ipAddress) session.ipAddress = ipAddress;
+  const updateSet = {
+    previousRefreshTokenHash: refreshTokenHash,
+    refreshTokenHash: newRefreshTokenHash,
+    lastUsedAt: new Date()
+  };
+  if (userAgent) updateSet.userAgent = userAgent;
+  if (ipAddress) updateSet.ipAddress = ipAddress;
 
-  await session.save();
+  const updated = await this.findOneAndUpdate(
+    {
+      _id: session._id,
+      refreshTokenHash,
+      revokedAt: { $exists: false }
+    },
+    {
+      $set: updateSet,
+      $inc: { rotationCount: 1 }
+    },
+    { returnDocument: 'after' }
+  );
+
+  if (!updated) {
+    // Concurrent rotation race — revoke token family
+    await this.updateMany(
+      { tokenFamily: session.tokenFamily, revokedAt: { $exists: false } },
+      { $set: { revokedAt: new Date(), revokedReason: 'token_reuse_detected' } }
+    );
+    return { success: false, code: 'TOKEN_REUSE_DETECTED', message: 'Concurrent refresh token reuse detected.' };
+  }
 
   return {
     success: true,
-    session,
-    refreshToken: newRefreshToken // Return new token
+    session: updated,
+    refreshToken: newRefreshToken
   };
 };
 
@@ -343,10 +364,13 @@ sessionSchema.statics.getActiveSessions = async function(userId, companyId) {
  */
 sessionSchema.statics.trustDevice = async function(params) {
   const { sessionId, trustedBy } = params;
-  
-  const session = await this.findById(sessionId);
-  if (!session || session.revokedAt) {
-    throw new Error('Session not found or revoked');
+  if (!trustedBy) {
+    throw new Error('Owner userId is required');
+  }
+
+  const session = await this.findOne({ _id: sessionId, user: trustedBy, revokedAt: { $exists: false } });
+  if (!session) {
+    throw new Error('Session not found or unauthorized');
   }
 
   session.isTrusted = true;
@@ -363,11 +387,14 @@ sessionSchema.statics.trustDevice = async function(params) {
  * @returns {Promise<Object>} Updated session
  */
 sessionSchema.statics.untrustDevice = async function(params) {
-  const { sessionId } = params;
-  
-  const session = await this.findById(sessionId);
-  if (!session || session.revokedAt) {
-    throw new Error('Session not found or revoked');
+  const { sessionId, userId } = params;
+  if (!userId) {
+    throw new Error('Owner userId is required');
+  }
+
+  const session = await this.findOne({ _id: sessionId, user: userId, revokedAt: { $exists: false } });
+  if (!session) {
+    throw new Error('Session not found or unauthorized');
   }
 
   session.isTrusted = false;

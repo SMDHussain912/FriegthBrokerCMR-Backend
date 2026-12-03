@@ -13,5 +13,31 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: INTEGRATION_ENCRYPTION_KEY
+        sync: false
+      - key: BFF_PROXY_SECRET
+        sync: false
       - key: CORS_ORIGIN
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: STORAGE_PROVIDER
+        value: s3
+      - key: S3_REGION
+        value: auto
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: REDIS_URL
         sync: false

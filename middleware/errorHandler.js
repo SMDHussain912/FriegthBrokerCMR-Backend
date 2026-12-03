@@ -1,5 +1,8 @@
+const logger = require('../services/logger');
+
 /**
  * Centralized error handling middleware
+ * Masks internal 5xx error details from API responses.
  */
 const errorHandler = (err, req, res, next) => {
   let statusCode = err.statusCode || err.status || (res.statusCode === 200 ? 500 : res.statusCode);
@@ -8,7 +11,7 @@ const errorHandler = (err, req, res, next) => {
   // Handle Mongoose validation errors
   if (err.name === 'ValidationError') {
     statusCode = 400;
-    const errors = Object.values(err.errors).map(e => e.message);
+    const errors = Object.values(err.errors).map((e) => e.message);
     message = `Validation Error: ${errors.join(', ')}`;
   }
 
@@ -25,11 +28,15 @@ const errorHandler = (err, req, res, next) => {
     message = `Duplicate value error: ${field} already exists`;
   }
 
+  if (statusCode >= 500) {
+    logger.error({ err, statusCode, path: req?.path, method: req?.method }, 'Unhandled server error');
+    message = 'Internal server error';
+  }
+
   res.status(statusCode).json({
     success: false,
     error: message,
     statusCode,
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
   });
 };
 

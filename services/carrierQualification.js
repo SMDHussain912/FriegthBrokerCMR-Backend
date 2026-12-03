@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Carrier = require('../models/Carrier');
 const { recordAuditEvent } = require('./auditService');
+const { safeFetch } = require('./urlSafety');
 
 /**
  * Carrier Qualification Service - Complete onboarding and vetting workflow
@@ -61,7 +62,8 @@ class FMCSAProvider {
         rawData: { dotNumber },
       };
     }
-    const res = await fetch(`${this.baseUrl}/carriers/${encodeURIComponent(dotNumber)}?webKey=${encodeURIComponent(this.apiKey)}`, {
+    const res = await safeFetch(`${this.baseUrl}/carriers/${encodeURIComponent(dotNumber)}?webKey=${encodeURIComponent(this.apiKey)}`, {
+      method: 'GET',
       signal: AbortSignal.timeout(this.timeout),
     });
     if (!res.ok) {
@@ -94,7 +96,8 @@ class FMCSAProvider {
         isSimulated: true,
       };
     }
-    const res = await fetch(`${this.baseUrl}/carriers/${encodeURIComponent(dotNumber)}/basics?webKey=${encodeURIComponent(this.apiKey)}`, {
+    const res = await safeFetch(`${this.baseUrl}/carriers/${encodeURIComponent(dotNumber)}/basics?webKey=${encodeURIComponent(this.apiKey)}`, {
+      method: 'GET',
       signal: AbortSignal.timeout(this.timeout),
     });
     if (!res.ok) {
@@ -169,7 +172,7 @@ class InsuranceProvider {
       };
     }
 
-    const res = await fetch(`${this.baseUrl}/verify-policy`, {
+    const res = await safeFetch(`${this.baseUrl}/verify-policy`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify({ policyNumber, insuranceProvider, policyType }),
@@ -229,7 +232,7 @@ class DocumentVerificationProvider {
         isSimulated: true,
       };
     }
-    const res = await fetch(this.ocrProvider, {
+    const res = await safeFetch(this.ocrProvider, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify({ documentId: document._id, documentType: document.documentType, storageKey: document.storageKey }),

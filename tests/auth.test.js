@@ -54,7 +54,7 @@ after(async () => {
 });
 
 describe('Authentication API', () => {
-  it('POST /api/auth/register creates an account and returns a token', async () => {
+  it('POST /api/auth/register creates an account without returning an unrevocable token', async () => {
     const res = await fetch(`${baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -70,7 +70,7 @@ describe('Authentication API', () => {
 
     const body = await res.json();
     assert.equal(body.success, true);
-    assert.ok(body.token, 'register must return a JWT');
+    assert.equal(body.token, undefined, 'register must not return an unrevocable token');
     assert.equal(body.user.email, 'mobile.tester@example.com');
     assert.equal(body.user.role, 'broker');
     assert.equal(body.user.passwordHash, undefined, 'passwordHash must never be returned');

@@ -28,6 +28,10 @@ const userSchema = new mongoose.Schema({
     required: true
   },
   isDemoData: { type: Boolean, default: false },
+  emailVerified: { type: Boolean, default: false },
+  emailVerifiedAt: { type: Date },
+  emailVerificationToken: { type: String, trim: true, select: false },
+  emailVerificationExpires: { type: Date, select: false },
   // Account status
   status: {
     type: String,
@@ -44,6 +48,7 @@ const userSchema = new mongoose.Schema({
   mfaEnabled: { type: Boolean, default: false },
   mfaSecret: { type: String, select: false },
   mfaBackupCodes: [{ type: String, select: false }],
+  mfaLastUsedStep: { type: Number, default: null, select: false },
   mfaVerifiedAt: { type: Date },
   // Passkey/WebAuthn credentials
   passkeys: [{
@@ -84,6 +89,7 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
     email: this.email,
     role: this.role,
     status: this.status,
+    emailVerified: Boolean(this.emailVerified),
     mfaEnabled: this.mfaEnabled,
     mfaVerifiedAt: this.mfaVerifiedAt,
     passkeyCount: this.passkeys?.length || 0,

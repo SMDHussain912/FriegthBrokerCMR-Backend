@@ -1,34 +1,41 @@
 require('dotenv').config();
 const app = require('./app');
 const { connectDB } = require('./config/db');
+const { validateEnv } = require('./config/env');
+const logger = require('./services/logger');
 
 const PORT = process.env.PORT || 5000;
 
-// Connect to MongoDB then start listening
+process.on('unhandledRejection', (reason) => {
+  logger.error({ err: reason }, 'Unhandled promise rejection');
+});
+
+process.on('uncaughtException', (err) => {
+  logger.fatal({ err }, 'Uncaught exception');
+  process.exit(1);
+});
+
 const startServer = async () => {
+  validateEnv();
   await connectDB();
 
-  // Ensure the unique approval index exists (repairing legacy duplicates)
-  // and recover loads orphaned by a crash mid-assignment.
   try {
     await app.initializeDatabaseState();
   } catch (initError) {
-    console.error(`[Server] Database state initialization failed: ${initError.message}`);
+    logger.fatal({ err: initError }, 'Database state initialization failed');
     process.exit(1);
   }
-  
+
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Express] Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
-    console.log(`[Express] Health check available at: http://localhost:${PORT}/api/health`);
+    logger.info({ port: PORT, env: process.env.NODE_ENV || 'development' }, 'Server listening');
   });
 
-  // Graceful shutdown handling
   const shutdown = async (signal) => {
-    console.log(`\n[Server] Received ${signal}. Gracefully closing HTTP server and MongoDB pool...`);
+    logger.info({ signal }, 'Gracefully closing HTTP server and MongoDB pool');
     server.close(async () => {
       const mongoose = require('mongoose');
       await mongoose.connection.close();
-      console.log('[Server] Shutdown complete.');
+      logger.info('Shutdown complete');
       process.exit(0);
     });
   };
@@ -38,7 +45,10 @@ const startServer = async () => {
 };
 
 if (require.main === module) {
-  startServer();
+  startServer().catch((err) => {
+    logger.fatal({ err }, 'Server startup failed');
+    process.exit(1);
+  });
 }
 
 module.exports = { startServer };

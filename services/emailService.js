@@ -102,9 +102,26 @@ async function sendPasswordResetEmail({ to, name, resetToken, expiresMinutes = 6
   });
 }
 
+async function sendVerificationEmail({ to, name, verificationToken, expiresMinutes = 60 }) {
+  const baseUrl = (process.env.APP_BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
+  const verifyUrl = `${baseUrl}/verify-email?token=${encodeURIComponent(verificationToken)}`;
+
+  return sendEmail({
+    to,
+    subject: 'Verify your FreightBrokerCMR email',
+    category: 'email_verification',
+    text: `Hello ${name || 'User'},\n\nVerify your email within ${expiresMinutes} minutes:\n${verifyUrl}\n\nVerification token: ${verificationToken}`,
+    html: `<p>Hello ${name || 'User'},</p><p>Verify your email within ${expiresMinutes} minutes:</p><p><a href="${verifyUrl}">Verify Email</a></p>`,
+    metadata: {
+      token: process.env.NODE_ENV === 'production' ? undefined : verificationToken,
+    },
+  });
+}
+
 module.exports = {
   sendEmail,
   sendPasswordResetEmail,
+  sendVerificationEmail,
   getOutbox,
   clearOutbox,
 };

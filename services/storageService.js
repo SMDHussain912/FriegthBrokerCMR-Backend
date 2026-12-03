@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
@@ -26,7 +27,8 @@ const ALLOWED_MIME_TYPES = new Set([
   'text/plain'
 ]);
 
-const STORAGE_DIR = process.env.STORAGE_PATH || path.join(__dirname, '..', 'storage');
+const isTestEnv = String(process.env.NODE_ENV || '').toLowerCase() === 'test' || process.argv.some((a) => a.includes('test'));
+const STORAGE_DIR = process.env.STORAGE_PATH || (isTestEnv ? path.join(os.tmpdir(), 'freight-crm-test-storage') : path.join(__dirname, '..', 'storage'));
 const STORAGE_PROVIDER = process.env.STORAGE_PROVIDER || 'local';
 
 const S3_CONFIG = {
