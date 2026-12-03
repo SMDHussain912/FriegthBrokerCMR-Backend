@@ -545,9 +545,18 @@ router.post('/register', async (req, res, next) => {
     }
 
     const passwordHash = await User.hashPassword(password);
-    const user = await User.create({ name: String(name).trim(), email: emailValue, passwordHash, role: 'broker' });
-    const token = require('../middleware/auth').signToken(user);
-    return res.status(201).json({ success: true, token, user: user.toSafeJSON() });
+    const user = await User.create({
+      name: String(name).trim(),
+      email: emailValue,
+      passwordHash,
+      role: 'broker',
+      emailVerified: false
+    });
+    return res.status(201).json({
+      success: true,
+      user: user.toSafeJSON(),
+      message: 'Account created. Please verify your email and sign in.'
+    });
   } catch (error) {
     return next(error);
   }

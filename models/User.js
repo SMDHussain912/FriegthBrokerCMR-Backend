@@ -28,6 +28,8 @@ const userSchema = new mongoose.Schema({
     required: true
   },
   isDemoData: { type: Boolean, default: false },
+  emailVerified: { type: Boolean, default: false },
+  emailVerifiedAt: { type: Date },
   // Account status
   status: {
     type: String,
@@ -84,6 +86,7 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
     email: this.email,
     role: this.role,
     status: this.status,
+    emailVerified: Boolean(this.emailVerified),
     mfaEnabled: this.mfaEnabled,
     mfaVerifiedAt: this.mfaVerifiedAt,
     passkeyCount: this.passkeys?.length || 0,

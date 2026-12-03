@@ -115,6 +115,7 @@ const authenticateRequest = async (req, res, next, optional) => {
       email: user.email,
       name: user.name,
       role: user.role,
+      emailVerified: Boolean(user.emailVerified),
       sessionId: payload.sid || null,
       mfaVerified: Boolean(payload.mfa)
     };
