@@ -153,7 +153,7 @@ router.post('/refresh', async (req, res, next) => {
       refreshToken,
       deviceId,
       userAgent: req.headers['user-agent'],
-      ipAddress: req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.socket?.remoteAddress
+      ipAddress: getTrustedClientIp(req)
     });
 
     if (!result.success) {

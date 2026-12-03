@@ -40,7 +40,12 @@ async function sendEmail({ to, subject, text, html, category = 'transactional', 
     sentAt: new Date().toISOString(),
   };
 
-  if (provider === 'resend' && process.env.RESEND_API_KEY) {
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+
+  if (provider === 'resend') {
+    if (!process.env.RESEND_API_KEY) {
+      throw new Error('RESEND_API_KEY is required when EMAIL_PROVIDER=resend');
+    }
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -57,7 +62,10 @@ async function sendEmail({ to, subject, text, html, category = 'transactional', 
     return { delivered: true, provider: 'resend', id: entry.id };
   }
 
-  if (provider === 'webhook' && process.env.EMAIL_WEBHOOK_URL) {
+  if (provider === 'webhook') {
+    if (!process.env.EMAIL_WEBHOOK_URL) {
+      throw new Error('EMAIL_WEBHOOK_URL is required when EMAIL_PROVIDER=webhook');
+    }
     const res = await fetch(process.env.EMAIL_WEBHOOK_URL, {
       method: 'POST',
       headers: {
@@ -73,8 +81,8 @@ async function sendEmail({ to, subject, text, html, category = 'transactional', 
     return { delivered: true, provider: 'webhook', id: entry.id };
   }
 
-  if (String(process.env.NODE_ENV || '').toLowerCase() === 'production' && !provider) {
-    throw new Error('EMAIL_PROVIDER must be configured in production for outbound email delivery');
+  if (isProd && (!provider || provider === 'console' || provider === 'outbox' || provider === 'smtp')) {
+    throw new Error('EMAIL_PROVIDER must be configured to a supported outbound provider (resend or webhook) in production');
   }
 
   outbox.push(entry);
