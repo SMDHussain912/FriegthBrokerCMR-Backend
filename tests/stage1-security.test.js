@@ -56,6 +56,7 @@ const api = async (method, urlPath, { token, companyId, headers: extra = {}, bod
 describe('Stage 1 Security Hardening Verification', () => {
   before(async () => {
     await mongoose.connect(TEST_DB_URI);
+    await mongoose.connection.dropDatabase();
     await new Promise((resolve) => {
       server = app.listen(0, '127.0.0.1', () => {
         baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -99,9 +100,9 @@ describe('Stage 1 Security Hardening Verification', () => {
     tokenB = signToken(userB);
     tokenViewerA = signToken(viewerA);
 
-    carrierA1 = await Carrier.create({ company: companyA._id, legalName: 'A1 Trucking', dotNumber: `111${process.pid}`.slice(0, 8), mcNumber: `MC111${process.pid}`.slice(0, 8) });
-    carrierA2 = await Carrier.create({ company: companyA._id, legalName: 'A2 Trucking', dotNumber: `222${process.pid}`.slice(0, 8), mcNumber: `MC222${process.pid}`.slice(0, 8) });
-    carrierB1 = await Carrier.create({ company: companyB._id, legalName: 'B1 Trucking', dotNumber: `333${process.pid}`.slice(0, 8), mcNumber: `MC333${process.pid}`.slice(0, 8) });
+    carrierA1 = await Carrier.create({ company: companyA._id, legalName: 'A1 Trucking', dotNumber: `111${process.pid}`.slice(0, 8), mcNumber: `MC111${process.pid}`.slice(0, 8), authorityGrantDate: new Date() });
+    carrierA2 = await Carrier.create({ company: companyA._id, legalName: 'A2 Trucking', dotNumber: `222${process.pid}`.slice(0, 8), mcNumber: `MC222${process.pid}`.slice(0, 8), authorityGrantDate: new Date() });
+    carrierB1 = await Carrier.create({ company: companyB._id, legalName: 'B1 Trucking', dotNumber: `333${process.pid}`.slice(0, 8), mcNumber: `MC333${process.pid}`.slice(0, 8), authorityGrantDate: new Date() });
 
     docA2 = await CarrierDocument.create({
       company: companyA._id,

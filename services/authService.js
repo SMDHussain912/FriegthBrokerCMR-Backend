@@ -119,7 +119,6 @@ async function authenticate(params) {
   if (user.status !== 'active') {
     return { success: false, code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' };
   }
-  }
 
   // Verify company membership if companyId provided, otherwise resolve optional active company
   let membership = null;

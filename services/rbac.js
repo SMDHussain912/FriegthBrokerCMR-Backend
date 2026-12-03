@@ -409,6 +409,7 @@ function canPerformAction(req, action, resource, options = {}) {
 module.exports = {
   PERMISSIONS,
   ROLE_PERMISSIONS,
+  getEffectiveRole,
   roleHasPermission,
   roleHasAnyPermission,
   roleHasAllPermissions,

@@ -59,7 +59,7 @@ const upload = multer({
  * @desc    Upload a document for a carrier
  * @access  Authenticated (company-scoped, create role)
  */
-router.post('/:id/documents', requireAuth, requireCompanyContext, enforceCompanyStatus, requirePermissions('UPLOAD_DOCUMENT'), upload.single('file'), async (req, res, next) => {
+router.post('/:id/documents', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('UPLOAD_DOCUMENT'), upload.single('file'), async (req, res, next) => {
   try {
     if (!assertObjectId(req.params.id, 'Carrier ID', res)) { return; }
     if (!req.file) {
@@ -79,7 +79,7 @@ router.post('/:id/documents', requireAuth, requireCompanyContext, enforceCompany
  * @desc    List documents for a carrier
  * @access  Authenticated (company-scoped)
  */
-router.get('/:id/documents', requireAuth, requireCompanyContext, enforceCompanyStatus, requirePermissions('VIEW_DOCUMENT'), async (req, res, next) => {
+router.get('/:id/documents', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('VIEW_DOCUMENT'), async (req, res, next) => {
   try {
     if (!assertObjectId(req.params.id, 'Carrier ID', res)) { return; }
     const result = await listDocuments(req, req.params.id, {
@@ -100,7 +100,7 @@ router.get('/:id/documents', requireAuth, requireCompanyContext, enforceCompanyS
  * @desc    Get document metadata
  * @access  Authenticated (company-scoped)
  */
-router.get('/:id/documents/:documentId', requireAuth, requireCompanyContext, enforceCompanyStatus, requirePermissions('VIEW_DOCUMENT'), async (req, res, next) => {
+router.get('/:id/documents/:documentId', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('VIEW_DOCUMENT'), async (req, res, next) => {
   try {
     if (!assertObjectId(req.params.id, 'Carrier ID', res)) { return; }
     if (!assertObjectId(req.params.documentId, 'Document ID', res)) { return; }
@@ -116,7 +116,7 @@ router.get('/:id/documents/:documentId', requireAuth, requireCompanyContext, enf
  * @desc    Download a document file
  * @access  Authenticated (company-scoped)
  */
-router.get('/:id/documents/:documentId/download', requireAuth, requireCompanyContext, enforceCompanyStatus, requirePermissions('DOWNLOAD_DOCUMENT'), async (req, res, next) => {
+router.get('/:id/documents/:documentId/download', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('DOWNLOAD_DOCUMENT'), async (req, res, next) => {
   try {
     if (!assertObjectId(req.params.id, 'Carrier ID', res)) { return; }
     if (!assertObjectId(req.params.documentId, 'Document ID', res)) { return; }
@@ -135,7 +135,7 @@ router.get('/:id/documents/:documentId/download', requireAuth, requireCompanyCon
  * @desc    Update document metadata
  * @access  Authenticated (company-scoped, update role)
  */
-router.patch('/:id/documents/:documentId', requireAuth, requireCompanyContext, enforceCompanyStatus, requirePermissions('MANAGE_CARRIER_DOCUMENTS'), async (req, res, next) => {
+router.patch('/:id/documents/:documentId', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('MANAGE_CARRIER_DOCUMENTS'), async (req, res, next) => {
   try {
     if (!assertObjectId(req.params.id, 'Carrier ID', res)) { return; }
     if (!assertObjectId(req.params.documentId, 'Document ID', res)) { return; }
@@ -152,7 +152,7 @@ router.patch('/:id/documents/:documentId', requireAuth, requireCompanyContext, e
  * @desc    Verify a document
  * @access  compliance_officer, admin (company-scoped)
  */
-router.post('/:id/documents/:documentId/verify', requireAuth, requireCompanyContext, enforceCompanyStatus, requirePermissions('VERIFY_CARRIER_DOCUMENT'), async (req, res, next) => {
+router.post('/:id/documents/:documentId/verify', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('VERIFY_CARRIER_DOCUMENT'), async (req, res, next) => {
   try {
     if (!assertObjectId(req.params.id, 'Carrier ID', res)) { return; }
     if (!assertObjectId(req.params.documentId, 'Document ID', res)) { return; }
@@ -170,7 +170,7 @@ router.post('/:id/documents/:documentId/verify', requireAuth, requireCompanyCont
  * @desc    Reject a document
  * @access  compliance_officer, admin (company-scoped)
  */
-router.post('/:id/documents/:documentId/reject', requireAuth, requireCompanyContext, enforceCompanyStatus, requirePermissions('REJECT_CARRIER_DOCUMENT'), async (req, res, next) => {
+router.post('/:id/documents/:documentId/reject', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('REJECT_CARRIER_DOCUMENT'), async (req, res, next) => {
   try {
     if (!assertObjectId(req.params.id, 'Carrier ID', res)) { return; }
     if (!assertObjectId(req.params.documentId, 'Document ID', res)) { return; }
@@ -188,7 +188,7 @@ router.post('/:id/documents/:documentId/reject', requireAuth, requireCompanyCont
  * @desc    Archive a document
  * @access  compliance_officer, admin (company-scoped)
  */
-router.post('/:id/documents/:documentId/archive', requireAuth, requireCompanyContext, enforceCompanyStatus, requirePermissions('ARCHIVE_CARRIER_DOCUMENT'), async (req, res, next) => {
+router.post('/:id/documents/:documentId/archive', requireAuth, requireCompanyContext, enforceCompanyStatus(), requirePermissions('ARCHIVE_CARRIER_DOCUMENT'), async (req, res, next) => {
   try {
     if (!assertObjectId(req.params.id, 'Carrier ID', res)) { return; }
     if (!assertObjectId(req.params.documentId, 'Document ID', res)) { return; }
