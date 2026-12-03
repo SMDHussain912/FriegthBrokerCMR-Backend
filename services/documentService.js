@@ -103,40 +103,45 @@ async function listDocuments(req, carrierId, { page = 1, limit = 20, documentTyp
     throw new DocumentApiError(400, 'INVALID_ID', 'Carrier ID must be a valid ObjectId.');
   }
 
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+
   const carrier = await findCarrierForTenant(req, carrierId);
   if (!carrier) {
-    const archivedCarrier = await Carrier.findOne({
-      _id: carrierId,
-      ...(req.isDemoMode ? { isDemoData: true } : { company: req.companyId, isDemoData: false }),
-      isArchived: true
-    });
-    if (archivedCarrier) throw new DocumentApiError(404, 'CARRIER_NOT_FOUND', 'Carrier not found.');
-    const otherCarrier = await Carrier.findOne({ _id: carrierId });
-    if (otherCarrier) throw new DocumentApiError(403, 'FORBIDDEN_TENANT_ACCESS', 'Carrier does not belong to the active company.');
     throw new DocumentApiError(404, 'CARRIER_NOT_FOUND', 'Carrier not found.');
   }
 
   const filter = { carrier: carrierId, ...carrierDocumentScope(req) };
 
-  if (documentType) filter.documentType = documentType;
-  if (verificationStatus) filter.verificationStatus = verificationStatus;
-  if (isArchived !== undefined) filter.isArchived = isArchived === 'true';
+  if (documentType !== undefined) {
+    if (typeof documentType !== 'string' || !DOCUMENT_TYPES.has(documentType)) {
+      throw new DocumentApiError(400, 'INVALID_DOCUMENT_TYPE', 'Invalid documentType filter.');
+    }
+    filter.documentType = documentType;
+  }
+  if (verificationStatus !== undefined) {
+    if (typeof verificationStatus !== 'string' || !['PENDING', 'VERIFIED', 'REJECTED'].includes(verificationStatus)) {
+      throw new DocumentApiError(400, 'INVALID_VERIFICATION_STATUS', 'Invalid verificationStatus filter.');
+    }
+    filter.verificationStatus = verificationStatus;
+  }
+  if (isArchived !== undefined) filter.isArchived = isArchived === 'true' || isArchived === true;
 
   const [total, documents] = await Promise.all([
     CarrierDocument.countDocuments(filter),
     CarrierDocument.find(filter)
       .select('-auditLog')
       .sort({ uploadedAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
+      .skip((safePage - 1) * safeLimit)
+      .limit(safeLimit)
   ]);
 
   return {
     success: true,
     count: total,
-    page,
-    limit,
-    totalPages: Math.ceil(total / limit),
+    page: safePage,
+    limit: safeLimit,
+    totalPages: Math.ceil(total / safeLimit),
     documents: documents.map(toPublicDocument)
   };
 }
@@ -154,17 +159,8 @@ async function getDocumentMetadata(req, carrierId, documentId) {
   const carrier = await findCarrierForTenant(req, carrierId);
   if (!carrier) throw new DocumentApiError(404, 'CARRIER_NOT_FOUND', 'Carrier not found.');
 
-  const document = await findDocumentForTenant(req, documentId);
+  const document = await findDocumentForTenant(req, documentId, { carrierId });
   if (!document) {
-    const archivedDoc = await CarrierDocument.findOne({
-      _id: documentId,
-      ...carrierDocumentScope(req, { includeArchived: true }),
-      carrier: carrierId,
-      isArchived: true
-    });
-    if (archivedDoc) throw new DocumentApiError(404, 'DOCUMENT_ARCHIVED', 'Document is archived.');
-    const otherDoc = await CarrierDocument.findOne({ _id: documentId });
-    if (otherDoc) throw new DocumentApiError(403, 'FORBIDDEN_TENANT_ACCESS', 'Document does not belong to this carrier or company.');
     throw new DocumentApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
   }
 
@@ -184,7 +180,7 @@ async function downloadDocument(req, carrierId, documentId) {
   const carrier = await findCarrierForTenant(req, carrierId);
   if (!carrier) throw new DocumentApiError(404, 'CARRIER_NOT_FOUND', 'Carrier not found.');
 
-  const document = await findDocumentForTenant(req, documentId);
+  const document = await findDocumentForTenant(req, documentId, { carrierId });
   if (!document || !document.storageKey) {
     throw new DocumentApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
   }
@@ -217,6 +213,8 @@ async function uploadDocument(req, carrierId, fileBuffer, originalFilename, mime
 
   const carrier = await findCarrierForTenant(req, carrierId);
   if (!carrier) throw new DocumentApiError(404, 'CARRIER_NOT_FOUND', 'Carrier not found.');
+
+  validateDocumentType(req.body?.documentType, req.body?.customDocumentType);
 
   const storageResult = await uploadFile(fileBuffer, originalFilename, mimeType);
 
@@ -358,7 +356,7 @@ async function archiveDocument(req, carrierId, documentId, reason) {
   const carrier = await findCarrierForTenant(req, carrierId);
   if (!carrier) throw new DocumentApiError(404, 'CARRIER_NOT_FOUND', 'Carrier not found.');
 
-  const document = await findDocumentForTenant(req, documentId, { includeArchived: true });
+  const document = await findDocumentForTenant(req, documentId, { carrierId, includeArchived: true });
   if (!document) throw new DocumentApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
   if (document.isArchived) throw new DocumentApiError(400, 'ALREADY_ARCHIVED', 'Document is already archived.');
 
@@ -377,8 +375,9 @@ function findCarrierForTenant(req, carrierId, { includeDemo = false } = {}) {
   return Carrier.findOne(filter);
 }
 
-function findDocumentForTenant(req, documentId, { includeArchived = false, includeDemo = false } = {}) {
+function findDocumentForTenant(req, documentId, { carrierId, includeArchived = false, includeDemo = false } = {}) {
   const filter = { _id: documentId };
+  if (carrierId) filter.carrier = carrierId;
   if (!req.isDemoMode) filter.company = req.companyId;
   if (!includeArchived) filter.isArchived = false;
   if (!includeDemo) filter.isDemoData = false;
