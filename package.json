@@ -5,11 +5,14 @@
   "author": "Ricoz Innovation",
   "type": "commonjs",
   "main": "app.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
     "seed": "node services/mockData/seedDemoData.js",
-    "test": "node --test tests/**/*.test.js"
+    "test": "node --test --test-concurrency=1 'tests/*.test.js'"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.400.0",

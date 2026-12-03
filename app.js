@@ -38,6 +38,7 @@ const { observabilityMiddleware } = require('./middleware/observability');
 const { csrfTokenMiddleware, csrfProtectionMiddleware } = require('./middleware/csrf');
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
 // Global security headers & request tracing
@@ -50,8 +51,12 @@ app.use(cookieParser());
 // CSRF token generation middleware (sets cookie on all responses)
 app.use(csrfTokenMiddleware);
 
-// Global rate limiter: 120 requests per minute per IP + route.
-app.use(rateLimiter({ windowMs: 60 * 1000, max: 120 }));
+// Global rate limiter: 120 requests per minute per IP + route (skipping /api/health probes).
+app.use(rateLimiter({
+  windowMs: 60 * 1000,
+  max: 120,
+  skip: (req) => String(req.path || '').startsWith('/api/health'),
+}));
 
 // Stricter rate limit on credential/mutation auth endpoints (not /api/auth/me).
 const authStrictLimiter = rateLimiter({ windowMs: 60 * 1000, max: 20, prefix: 'rl:auth:' });
