@@ -265,7 +265,7 @@ async function updateDocumentMetadata(req, carrierId, documentId, updates) {
   const carrier = await findCarrierForTenant(req, carrierId);
   if (!carrier) throw new DocumentApiError(404, 'CARRIER_NOT_FOUND', 'Carrier not found.');
 
-  const document = await findDocumentForTenant(req, documentId);
+  const document = await findDocumentForTenant(req, documentId, { carrierId });
   if (!document) throw new DocumentApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
 
   const changedFields = [];
@@ -318,7 +318,7 @@ async function verifyDocument(req, carrierId, documentId, status, notes) {
   const carrier = await findCarrierForTenant(req, carrierId);
   if (!carrier) throw new DocumentApiError(404, 'CARRIER_NOT_FOUND', 'Carrier not found.');
 
-  const document = await findDocumentForTenant(req, documentId);
+  const document = await findDocumentForTenant(req, documentId, { carrierId });
   if (!document) throw new DocumentApiError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
 
   if (document.verificationStatus === status) {
