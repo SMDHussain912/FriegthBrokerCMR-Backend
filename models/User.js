@@ -46,6 +46,7 @@ const userSchema = new mongoose.Schema({
   mfaEnabled: { type: Boolean, default: false },
   mfaSecret: { type: String, select: false },
   mfaBackupCodes: [{ type: String, select: false }],
+  mfaLastUsedStep: { type: Number, default: null, select: false },
   mfaVerifiedAt: { type: Date },
   // Passkey/WebAuthn credentials
   passkeys: [{

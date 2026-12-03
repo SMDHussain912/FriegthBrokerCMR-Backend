@@ -7,6 +7,7 @@ const authService = require('../services/authService');
 const User = require('../models/User');
 const Session = require('../models/Session');
 const { recordAuditEvent } = require('../services/auditService');
+const { getTrustedClientIp } = require('../middleware/rateLimiter');
 
 /**
  * @route   POST /api/auth/login
@@ -35,7 +36,7 @@ router.post('/login', async (req, res, next) => {
       companyId,
       deviceId,
       userAgent: req.headers['user-agent'],
-      ipAddress: req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.socket?.remoteAddress,
+      ipAddress: getTrustedClientIp(req),
       rememberMe,
       req
     });
@@ -278,7 +279,7 @@ router.post('/sessions/:sessionId/trust', requireAuth, requireCompanyContext, as
 router.delete('/sessions/:sessionId/trust', requireAuth, requireCompanyContext, async (req, res, next) => {
   try {
     const { sessionId } = req.params;
-    const result = await authService.untrustDevice({ sessionId });
+    const result = await authService.untrustDevice({ sessionId, userId: req.user.id });
     return res.json(result);
   } catch (error) {
     return next(error);
