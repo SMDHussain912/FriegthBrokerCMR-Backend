@@ -22,22 +22,28 @@ services:
       - key: APP_BASE_URL
         sync: false
       - key: EMAIL_PROVIDER
-        value: resend
+        value: gmail
       - key: EMAIL_FROM
         sync: false
-      - key: RESEND_API_KEY
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REDIRECT_URI
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
+      - key: GMAIL_USER
         sync: false
       - key: STORAGE_PROVIDER
-        value: s3
-      - key: S3_REGION
-        value: auto
-      - key: S3_ENDPOINT
+        value: gcs
+      - key: GCS_PROJECT_ID
         sync: false
-      - key: S3_BUCKET
+      - key: GCS_BUCKET
         sync: false
-      - key: S3_ACCESS_KEY_ID
+      - key: GCS_CLIENT_EMAIL
         sync: false
-      - key: S3_SECRET_ACCESS_KEY
+      - key: GCS_PRIVATE_KEY
         sync: false
       - key: REDIS_URL
         sync: false

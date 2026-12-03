@@ -424,12 +424,16 @@ describe('Stage 1 Security Hardening Verification', () => {
       process.env.INTEGRATION_ENCRYPTION_KEY = 'a_real_random_enc_key_value_over_32_characters_long';
       process.env.CORS_ORIGIN = 'https://app.example.com';
       process.env.APP_BASE_URL = 'https://app.example.com';
-      process.env.EMAIL_PROVIDER = 'resend';
-      process.env.RESEND_API_KEY = 're_test_123';
-      process.env.STORAGE_PROVIDER = 's3';
-      process.env.S3_BUCKET = 'freight-docs';
-      process.env.S3_ACCESS_KEY_ID = 'key123';
-      process.env.S3_SECRET_ACCESS_KEY = 'sec123';
+      process.env.EMAIL_PROVIDER = 'gmail';
+      process.env.GMAIL_CLIENT_ID = 'client-id';
+      process.env.GMAIL_CLIENT_SECRET = 'client-secret';
+      process.env.GMAIL_REFRESH_TOKEN = 'refresh-token';
+      process.env.GMAIL_USER = 'freight@gmail.com';
+      process.env.STORAGE_PROVIDER = 'gcs';
+      process.env.GCS_PROJECT_ID = 'freight-proj';
+      process.env.GCS_BUCKET = 'freight-docs';
+      process.env.GCS_CLIENT_EMAIL = 'svc@freight-proj.iam.gserviceaccount.com';
+      process.env.GCS_PRIVATE_KEY = '-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----';
       delete process.env.REDIS_URL;
       assert.equal(validateEnv().valid, true);
     } finally {

@@ -1,7 +1,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const { getObservabilityMetrics } = require('../middleware/observability');
-const { checkStorageHealth } = require('../services/storageService');
+const { healthCheck } = require('../services/storageService');
 
 const router = express.Router();
 
@@ -35,11 +35,9 @@ router.get('/ready', async (req, res) => {
   const dbReady = mongoose.connection.readyState === 1;
   let storage = { healthy: true, provider: process.env.STORAGE_PROVIDER || 'local' };
   try {
-    if (typeof checkStorageHealth === 'function') {
-      storage = await checkStorageHealth();
-    }
+    storage = await healthCheck();
   } catch (err) {
-    storage = { healthy: false, error: err.message };
+    storage = { healthy: false, provider: process.env.STORAGE_PROVIDER || 'local', error: err.message };
   }
   const ready = dbReady && Boolean(storage.healthy !== false);
   res.status(ready ? 200 : 503).json({

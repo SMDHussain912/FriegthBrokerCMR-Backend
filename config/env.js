@@ -36,21 +36,29 @@ function validateEnv() {
   }
 
   const emailProvider = String(process.env.EMAIL_PROVIDER || '').toLowerCase();
-  if (!emailProvider || emailProvider === 'console') {
-    errors.push('EMAIL_PROVIDER must be configured (not console) in production.');
-  } else if (emailProvider === 'resend' && !process.env.RESEND_API_KEY) {
-    errors.push('RESEND_API_KEY is required when EMAIL_PROVIDER=resend.');
-  } else if (emailProvider === 'smtp' && !process.env.SMTP_HOST) {
-    errors.push('SMTP_HOST is required when EMAIL_PROVIDER=smtp.');
+  if (!emailProvider || ['console', 'outbox', 'local'].includes(emailProvider)) {
+    errors.push('EMAIL_PROVIDER must be configured (gmail, resend, or webhook; not console/outbox/local) in production.');
+  } else if (emailProvider === 'gmail') {
+    if (!process.env.GMAIL_CLIENT_ID || !process.env.GMAIL_CLIENT_SECRET || !process.env.GMAIL_REFRESH_TOKEN || !process.env.GMAIL_USER) {
+      errors.push('GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, and GMAIL_USER are required when EMAIL_PROVIDER=gmail.');
+    }
+  } else if (emailProvider === 'resend') {
+    if (!process.env.RESEND_API_KEY) {
+      errors.push('RESEND_API_KEY is required when EMAIL_PROVIDER=resend.');
+    }
+  } else if (emailProvider === 'webhook') {
+    if (!process.env.EMAIL_WEBHOOK_URL) {
+      errors.push('EMAIL_WEBHOOK_URL is required when EMAIL_PROVIDER=webhook.');
+    }
+  } else {
+    errors.push(`Unsupported EMAIL_PROVIDER "${emailProvider}" in production.`);
   }
 
-  const storageProvider = String(process.env.STORAGE_PROVIDER || 'local').toLowerCase();
-  if (storageProvider === 's3' || storageProvider === 'minio') {
-    if (!process.env.S3_BUCKET || !process.env.S3_ACCESS_KEY_ID || !process.env.S3_SECRET_ACCESS_KEY) {
-      errors.push('S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when STORAGE_PROVIDER=s3.');
-    }
-  } else if (process.env.ALLOW_EPHEMERAL_STORAGE !== 'true') {
-    errors.push('STORAGE_PROVIDER=s3 (e.g. Cloudflare R2) is required in production because Render disk is ephemeral.');
+  const storageProvider = String(process.env.STORAGE_PROVIDER || '').toLowerCase();
+  if (storageProvider !== 'gcs') {
+    errors.push('STORAGE_PROVIDER=gcs is required in production (local/outbox/console storage is not permitted).');
+  } else if (!process.env.GCS_PROJECT_ID || !process.env.GCS_BUCKET || !process.env.GCS_CLIENT_EMAIL || !process.env.GCS_PRIVATE_KEY) {
+    errors.push('GCS_PROJECT_ID, GCS_BUCKET, GCS_CLIENT_EMAIL, and GCS_PRIVATE_KEY are required when STORAGE_PROVIDER=gcs.');
   }
 
   if (errors.length > 0) {
