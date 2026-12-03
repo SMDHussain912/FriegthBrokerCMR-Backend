@@ -1,16 +1,12 @@
 const crypto = require('crypto');
+const { getIntegrationEncryptionKey } = require('./cryptoUtils');
 
 const idempotencyStore = new Map();
 const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 
-function getEncryptionKey() {
-  const secret = process.env.INTEGRATION_ENCRYPTION_KEY || process.env.JWT_SECRET || 'dev-integration-key-change-in-prod';
-  return crypto.createHash('sha256').update(String(secret)).digest();
-}
-
 function encryptCredentials(obj) {
   if (!obj || typeof obj !== 'object' || Object.keys(obj).length === 0) return '';
-  const key = getEncryptionKey();
+  const key = getIntegrationEncryptionKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const plaintext = JSON.stringify(obj);
@@ -24,7 +20,7 @@ function decryptCredentials(payload) {
   const parts = payload.split(':');
   if (parts.length !== 3) return {};
   try {
-    const key = getEncryptionKey();
+    const key = getIntegrationEncryptionKey();
     const iv = Buffer.from(parts[0], 'hex');
     const tag = Buffer.from(parts[1], 'hex');
     const data = Buffer.from(parts[2], 'hex');

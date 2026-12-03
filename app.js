@@ -33,11 +33,12 @@ const realtimeRoutes = require('./routes/realtimeRoutes');
 const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
 const { securityHeaders } = require('./middleware/securityHeaders');
-const { rateLimiter } = require('./middleware/rateLimiter');
+const { rateLimiter, perAccountLoginLimiter, mfaVerifyLimiter } = require('./middleware/rateLimiter');
 const { observabilityMiddleware } = require('./middleware/observability');
 const { csrfTokenMiddleware, csrfProtectionMiddleware } = require('./middleware/csrf');
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Global security headers & request tracing
 app.use(securityHeaders);
@@ -53,11 +54,12 @@ app.use(csrfTokenMiddleware);
 app.use(rateLimiter({ windowMs: 60 * 1000, max: 120 }));
 
 // Stricter rate limit on credential/mutation auth endpoints (not /api/auth/me).
-const authStrictLimiter = rateLimiter({ windowMs: 60 * 1000, max: 20 });
-app.use('/api/auth/login', authStrictLimiter);
+const authStrictLimiter = rateLimiter({ windowMs: 60 * 1000, max: 20, prefix: 'rl:auth:' });
+app.use('/api/auth/login', authStrictLimiter, perAccountLoginLimiter);
 app.use('/api/auth/register', authStrictLimiter);
-app.use('/api/auth/forgot-password', authStrictLimiter);
-app.use('/api/auth/reset-password', authStrictLimiter);
+app.use('/api/auth/password/reset/request', authStrictLimiter);
+app.use('/api/auth/password/reset/confirm', authStrictLimiter);
+app.use('/api/auth/mfa/verify', authStrictLimiter, mfaVerifyLimiter);
 
 // Express body parsers
 app.use(express.json());
