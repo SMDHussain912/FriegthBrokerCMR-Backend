@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const IntegrationConfig = require('../models/IntegrationConfig');
 const { recordAuditEvent } = require('./auditService');
 const { validateOutboundUrl, safeFetch, OutboundUrlError } = require('./urlSafety');
@@ -115,7 +116,9 @@ async function recordFailure(cfg, err) {
 async function invokeRealHttpProvider(cfg, adapterType, payload, creds) {
   const baseUrl = String(cfg.baseUrl || '').replace(/\/$/, '');
   const timeoutMs = cfg.timeoutMs || 8000;
-  const maxRetries = cfg.maxRetries ?? 2;
+  const method = String(payload?.method || 'POST').toUpperCase();
+  // Never retry non-idempotent POSTs automatically
+  const maxRetries = method === 'GET' ? (cfg.maxRetries ?? 2) : 0;
 
   const { value, latencyMs, attempts } = await executeWithResilience(
     async ({ signal }) => {
@@ -126,7 +129,6 @@ async function invokeRealHttpProvider(cfg, adapterType, payload, creds) {
       if (creds.apiKey) headers.Authorization = `Bearer ${creds.apiKey}`;
       if (creds.webKey) headers['X-Web-Key'] = creds.webKey;
 
-      const method = String(payload?.method || 'POST').toUpperCase();
       const rawPath = payload?.path ? String(payload.path).replace(/^\//, '') : '';
       const url = rawPath ? `${baseUrl}/${rawPath}` : baseUrl;
 
@@ -268,7 +270,12 @@ async function executeAdapter(req, adapterType, body = {}) {
   getAdapter(adapterType);
 
   const idempotencyKey = req.headers?.['idempotency-key'] || body.idempotencyKey;
-  const cacheKey = idempotencyKey ? `${req.companyId}:${adapterType}:${idempotencyKey}` : null;
+  const payloadHash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(body.payload || {}))
+    .digest('hex')
+    .slice(0, 16);
+  const cacheKey = idempotencyKey ? `${req.companyId}:${adapterType}:${idempotencyKey}:${payloadHash}` : null;
   const cached = getIdempotentResult(cacheKey);
   if (cached) {
     return { ...cached, idempotentReplay: true };
@@ -293,23 +300,16 @@ async function executeAdapter(req, adapterType, body = {}) {
 
   let responseData;
   try {
-    if (cfg && cfg.baseUrl) {
-      const creds = decryptCredentials(cfg.encryptedCredentials);
-      responseData = await invokeRealHttpProvider(cfg, adapterType, body.payload || {}, creds);
-      await recordSuccess(cfg, responseData.latencyMs, responseData.sourceTimestamp);
-    } else {
-      const nowIso = new Date().toISOString();
-      responseData = {
-        adapter: adapterType,
-        provider: cfg?.providerName || adapterType,
-        status: 'success',
-        simulated: false,
-        sourceTimestamp: nowIso,
-        fetchedAt: nowIso,
-        result: { acknowledged: true, payload: body.payload || {} },
-      };
-      if (cfg) await recordSuccess(cfg, 1, nowIso);
+    if (!cfg || !cfg.baseUrl) {
+      throw new ExternalAdapterError(
+        503,
+        'NOT_CONFIGURED',
+        `Adapter ${adapterType} does not have a provider endpoint URL configured.`
+      );
     }
+    const creds = decryptCredentials(cfg.encryptedCredentials);
+    responseData = await invokeRealHttpProvider(cfg, adapterType, body.payload || {}, creds);
+    await recordSuccess(cfg, responseData.latencyMs, responseData.sourceTimestamp);
   } catch (err) {
     await recordFailure(cfg, err);
     throw err;

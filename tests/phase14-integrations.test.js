@@ -117,12 +117,12 @@ describe('Phase 14 — Real External Integrations E2E', () => {
     assert.ok(!JSON.stringify(cfgRes.data).includes('super-secret-fmcsa-key-9999'), 'Plaintext secret must never leak');
     assert.ok(cfgRes.data.config.credentialMask.includes('9999'));
 
-    // 2. Retry transient 503 -> succeeds on 2nd attempt + idempotency key
+    // 2. Retry transient 503 on idempotent GET -> succeeds on 2nd attempt + idempotency key
     mockBehavior = 'fail_once';
     mockCallCount = 0;
     const exec1 = await api('POST', '/api/adapters/fmcsa/execute', {
       headers: { 'Idempotency-Key': 'idem-key-1' },
-      body: { payload: { dotNumber: '123456' } },
+      body: { payload: { method: 'GET', dotNumber: '123456' } },
     });
     assert.equal(exec1.status, 200);
     assert.equal(exec1.data.simulated, false);
@@ -132,7 +132,7 @@ describe('Phase 14 — Real External Integrations E2E', () => {
     // 3. Idempotent replay does not hit mock server again
     const execReplay = await api('POST', '/api/adapters/fmcsa/execute', {
       headers: { 'Idempotency-Key': 'idem-key-1' },
-      body: { payload: { dotNumber: '123456' } },
+      body: { payload: { method: 'GET', dotNumber: '123456' } },
     });
     assert.equal(execReplay.status, 200);
     assert.equal(execReplay.data.idempotentReplay, true);
