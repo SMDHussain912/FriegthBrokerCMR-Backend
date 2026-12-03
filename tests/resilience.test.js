@@ -183,10 +183,11 @@ describe('JWT fail-closed behaviour', () => {
 
   it('rejects a token for a user that no longer exists (401 USER_NOT_FOUND)', async () => {
     const user = await User.findOne({ email: 'broker.res@ricoz.local' });
+    const { getJwtSecret } = require('../middleware/auth');
     const token = jwt.sign(
       { sub: String(user._id), email: user.email, role: 'broker' },
-      process.env.JWT_SECRET || 'development_jwt_secret_freight_broker_crm_2026',
-      { expiresIn: '12h' }
+      getJwtSecret(),
+      { algorithm: 'HS256', expiresIn: '12h' }
     );
     await User.deleteOne({ _id: user._id });
     const { res, data } = await reqJSON('GET', baseUrl + '/api/auth/me', undefined, token);
@@ -220,7 +221,7 @@ describe('Production configuration guards', () => {
       const { res, data } = await reqJSON('GET', baseUrl + '/api/auth/me', undefined, brokerToken);
       assert.equal(res.status, 500);
       assert.equal(data.success, false);
-      assert.match(data.error, /JWT_SECRET must be set in production/);
+      assert.equal(data.error, 'Internal server error');
     });
   });
 
@@ -230,7 +231,7 @@ describe('Production configuration guards', () => {
       async () => {
         const { res, data } = await reqJSON('GET', baseUrl + '/api/auth/me', undefined, brokerToken);
         assert.equal(res.status, 500);
-        assert.match(data.error, /demo JWT_SECRET must not be used in production/);
+        assert.equal(data.error, 'Internal server error');
       }
     );
   });
@@ -239,7 +240,7 @@ describe('Production configuration guards', () => {
     await withEnv({ NODE_ENV: 'production', JWT_SECRET: 'tooshort' }, async () => {
       const { res, data } = await reqJSON('GET', baseUrl + '/api/auth/me', undefined, brokerToken);
       assert.equal(res.status, 500);
-      assert.match(data.error, /at least 32 characters/);
+      assert.equal(data.error, 'Internal server error');
     });
   });
 

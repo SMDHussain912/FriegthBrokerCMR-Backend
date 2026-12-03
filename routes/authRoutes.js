@@ -553,11 +553,41 @@ router.post('/register', async (req, res, next) => {
       role: 'broker',
       emailVerified: false
     });
+    try {
+      await authService.requestEmailVerification({ userId: user._id });
+    } catch {
+      // Non-fatal during registration if email transport is not configured in dev
+    }
     return res.status(201).json({
       success: true,
       user: user.toSafeJSON(),
       message: 'Account created. Please verify your email and sign in.'
     });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/email/verify/request', requireAuth, async (req, res, next) => {
+  try {
+    const result = await authService.requestEmailVerification({ userId: req.user.id });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/email/verify/confirm', async (req, res, next) => {
+  try {
+    const { token } = req.body || {};
+    const result = await authService.confirmEmailVerification({ token });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
   } catch (error) {
     return next(error);
   }

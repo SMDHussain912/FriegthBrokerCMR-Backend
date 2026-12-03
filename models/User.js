@@ -30,6 +30,8 @@ const userSchema = new mongoose.Schema({
   isDemoData: { type: Boolean, default: false },
   emailVerified: { type: Boolean, default: false },
   emailVerifiedAt: { type: Date },
+  emailVerificationToken: { type: String, trim: true, select: false },
+  emailVerificationExpires: { type: Date, select: false },
   // Account status
   status: {
     type: String,

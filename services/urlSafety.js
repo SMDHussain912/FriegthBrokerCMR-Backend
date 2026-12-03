@@ -1,4 +1,6 @@
 const dns = require('dns').promises;
+const http = require('http');
+const https = require('https');
 const net = require('net');
 
 const ALLOWED_METHODS = new Set(['GET', 'POST']);
@@ -66,8 +68,17 @@ function isBlockedIp(ip) {
     if (cleaned.startsWith('::ffff:')) {
       const mapped = cleaned.slice('::ffff:'.length);
       if (net.isIP(mapped) === 4) return isBlockedIpv4(mapped);
+      const hexParts = mapped.split(':');
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (!Number.isNaN(hi) && !Number.isNaN(lo) && hi >= 0 && hi <= 0xffff && lo >= 0 && lo <= 0xffff) {
+          const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+          return isBlockedIpv4(ipv4);
+        }
+      }
+      return true;
     }
-    // Unique local (fc00::/7) and link-local (fe80::/10) and multicast (ff00::/8)
     if (cleaned.startsWith('fc') || cleaned.startsWith('fd')) return true;
     if (cleaned.startsWith('fe8') || cleaned.startsWith('fe9') || cleaned.startsWith('fea') || cleaned.startsWith('feb')) return true;
     if (cleaned.startsWith('ff')) return true;
@@ -100,15 +111,21 @@ async function validateOutboundUrl(rawUrl, { lookupFn = dns.lookup } = {}) {
     throw new OutboundUrlError(400, 'INVALID_URL', 'Outbound URL hostname is missing.');
   }
 
+  let pinnedAddress = null;
+  let pinnedFamily = 4;
+
+  const ipVer = net.isIP(hostname);
   if (!allowLocalTest) {
     if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') || hostname.endsWith('.internal')) {
       throw new OutboundUrlError(400, 'SSRF_BLOCKED', 'Blocked internal or loopback hostname.');
     }
 
-    if (net.isIP(hostname)) {
+    if (ipVer) {
       if (isBlockedIp(hostname)) {
         throw new OutboundUrlError(400, 'SSRF_BLOCKED', 'Blocked private, loopback, or metadata IP address.');
       }
+      pinnedAddress = hostname;
+      pinnedFamily = ipVer;
     } else {
       let records;
       try {
@@ -124,70 +141,108 @@ async function validateOutboundUrl(rawUrl, { lookupFn = dns.lookup } = {}) {
           throw new OutboundUrlError(400, 'SSRF_BLOCKED', 'Outbound hostname resolved to a blocked IP address.');
         }
       }
+      pinnedAddress = records[0].address;
+      pinnedFamily = records[0].family || (net.isIP(pinnedAddress) || 4);
     }
+  } else if (ipVer) {
+    pinnedAddress = hostname;
+    pinnedFamily = ipVer;
   }
 
-  return parsed;
+  return { parsed, pinnedAddress, pinnedFamily };
 }
 
-async function readResponseWithLimit(res, maxBytes = DEFAULT_MAX_BYTES) {
-  const contentLength = Number(res.headers.get('content-length') || 0);
-  if (contentLength > maxBytes) {
-    throw new OutboundUrlError(502, 'RESPONSE_TOO_LARGE', 'Upstream response exceeded maximum allowed size.');
-  }
-
-  if (!res.body || typeof res.body.getReader !== 'function') {
-    const text = await res.text();
-    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
-      throw new OutboundUrlError(502, 'RESPONSE_TOO_LARGE', 'Upstream response exceeded maximum allowed size.');
-    }
-    return text;
-  }
-
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      try { await reader.cancel(); } catch { /* ignore */ }
-      throw new OutboundUrlError(502, 'RESPONSE_TOO_LARGE', 'Upstream response exceeded maximum allowed size.');
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-async function safeFetch(rawUrl, options = {}, { maxBytes = DEFAULT_MAX_BYTES, lookupFn } = {}) {
+/**
+ * Performs an HTTP(S) request pinned to the validated IP address (eliminating DNS-rebinding),
+ * disables redirects, restricts methods to GET/POST, and enforces maxBytes while streaming.
+ */
+async function safeFetch(rawUrl, options = {}, { maxBytes = DEFAULT_MAX_BYTES, lookupFn, transport } = {}) {
   const method = String(options.method || 'GET').toUpperCase();
   if (!ALLOWED_METHODS.has(method)) {
     throw new OutboundUrlError(400, 'METHOD_NOT_ALLOWED', `Outbound HTTP method ${method} is not allowed. Only GET and POST are permitted.`);
   }
 
-  await validateOutboundUrl(rawUrl, { lookupFn });
+  const { parsed, pinnedAddress, pinnedFamily } = await validateOutboundUrl(rawUrl, { lookupFn });
+  const client = transport || (parsed.protocol === 'https:' ? https : http);
 
-  const res = await fetch(rawUrl, {
-    ...options,
-    method,
-    redirect: 'manual',
+  return new Promise((resolve, reject) => {
+    const reqOptions = {
+      protocol: parsed.protocol,
+      hostname: parsed.hostname.replace(/^\[|\]$/g, ''),
+      port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+      path: `${parsed.pathname}${parsed.search}`,
+      method,
+      headers: options.headers || {},
+      ...(parsed.protocol === 'https:' ? { servername: parsed.hostname.replace(/^\[|\]$/g, '') } : {}),
+      ...(pinnedAddress
+        ? {
+            lookup: (_host, _opts, cb) => cb(null, pinnedAddress, pinnedFamily),
+          }
+        : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    };
+
+    const req = client.request(reqOptions, (res) => {
+      const status = res.statusCode || 0;
+      if (status >= 300 && status < 400) {
+        res.resume();
+        return reject(new OutboundUrlError(502, 'REDIRECT_BLOCKED', 'Upstream HTTP redirects are blocked for security.'));
+      }
+
+      const contentLength = Number(res.headers['content-length'] || 0);
+      if (contentLength > maxBytes) {
+        res.destroy();
+        return reject(new OutboundUrlError(502, 'RESPONSE_TOO_LARGE', 'Upstream response exceeded maximum allowed size.'));
+      }
+
+      const chunks = [];
+      let total = 0;
+      let aborted = false;
+
+      res.on('data', (chunk) => {
+        if (aborted) return;
+        total += chunk.length;
+        if (total > maxBytes) {
+          aborted = true;
+          res.destroy();
+          return reject(new OutboundUrlError(502, 'RESPONSE_TOO_LARGE', 'Upstream response exceeded maximum allowed size.'));
+        }
+        chunks.push(chunk);
+      });
+
+      res.on('end', () => {
+        if (aborted) return;
+        const bodyText = Buffer.concat(chunks).toString('utf8');
+        const headersMap = {
+          get(name) {
+            const val = res.headers[String(name).toLowerCase()];
+            return Array.isArray(val) ? val.join(', ') : val || null;
+          },
+        };
+        resolve({
+          ok: status >= 200 && status < 300,
+          status,
+          pinnedAddress,
+          headers: headersMap,
+          bodyText,
+          json() {
+            return bodyText ? JSON.parse(bodyText) : {};
+          },
+        });
+      });
+
+      res.on('error', (err) => {
+        if (!aborted) reject(err);
+      });
+    });
+
+    req.on('error', (err) => reject(err));
+
+    if (options.body && method !== 'GET') {
+      req.write(options.body);
+    }
+    req.end();
   });
-
-  if (res.status >= 300 && res.status < 400) {
-    throw new OutboundUrlError(502, 'REDIRECT_BLOCKED', 'Upstream HTTP redirects are blocked for security.');
-  }
-
-  const bodyText = await readResponseWithLimit(res, maxBytes);
-  return {
-    ok: res.ok,
-    status: res.status,
-    headers: res.headers,
-    bodyText,
-    json() {
-      return bodyText ? JSON.parse(bodyText) : {};
-    },
-  };
 }
 
 module.exports = {

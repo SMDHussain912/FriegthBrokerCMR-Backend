@@ -162,9 +162,9 @@ describe('Phase 3 & 4 Security, RBAC, MFA & Account Lifecycle', () => {
     assert.equal(loginRes.data.requiresMfa, true);
     assert.ok(loginRes.data.sessionId);
 
-    const verifyCode = speakeasy.totp({ secret: setup.data.secret, encoding: 'base32' });
+    // Use a backup code for the immediate login challenge (same 30s TOTP step is blocked against replay)
     const verifyRes = await api('POST', '/api/auth/mfa/verify', {
-      body: { sessionId: loginRes.data.sessionId, code: verifyCode, method: 'totp' },
+      body: { sessionId: loginRes.data.sessionId, code: setup.data.backupCodes[0], method: 'backup_code' },
     });
     assert.equal(verifyRes.status, 200);
     const mfaToken = verifyRes.data.accessToken;

@@ -59,6 +59,7 @@ app.use('/api/auth/login', authStrictLimiter, perAccountLoginLimiter);
 app.use('/api/auth/register', authStrictLimiter);
 app.use('/api/auth/password/reset/request', authStrictLimiter);
 app.use('/api/auth/password/reset/confirm', authStrictLimiter);
+app.use('/api/auth/email/verify', authStrictLimiter);
 app.use('/api/auth/mfa/verify', authStrictLimiter, mfaVerifyLimiter);
 
 // Express body parsers
@@ -146,7 +147,12 @@ const initializeDatabaseState = async (options = {}) => {
   const indexResult = await ensureAssignmentIndexes(options);
   const recoveryResult = await reconcileOrphanedAssignments(options);
   const carrierMigrationResult = await reconcileCarrierTenancy(options);
-  return { indexResult, recoveryResult, carrierMigrationResult };
+  const User = require('./models/User');
+  const emailBackfillResult = await User.updateMany(
+    { emailVerified: { $exists: false } },
+    { $set: { emailVerified: true, emailVerifiedAt: new Date() } }
+  );
+  return { indexResult, recoveryResult, carrierMigrationResult, emailBackfillResult };
 };
 
 module.exports = app;

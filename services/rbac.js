@@ -329,6 +329,13 @@ function requirePermissions(...requiredPermissions) {
   return (req, res, next) => {
     const role = getEffectiveRole(req);
     if (!role) {
+      if (req?.isDemoMode) {
+        return res.status(403).json({
+          success: false,
+          error: 'Demo mode is not allowed for this operation',
+          code: 'DEMO_NOT_ALLOWED',
+        });
+      }
       return res.status(403).json({
         success: false,
         error: 'Company membership context required',

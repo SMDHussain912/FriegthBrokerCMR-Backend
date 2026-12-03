@@ -143,11 +143,47 @@ describe('Stage 1 Security Hardening Verification', () => {
     await assert.rejects(() => validateOutboundUrl('https://169.254.169.254/latest/meta-data/'), /Blocked/);
     await assert.rejects(() => validateOutboundUrl('https://10.0.0.5/internal'), /Blocked/);
     await assert.rejects(() => validateOutboundUrl('https://[::1]/'), /Blocked/);
+    await assert.rejects(() => validateOutboundUrl('https://[fe80::1]/'), /Blocked/);
+    await assert.rejects(() => validateOutboundUrl('https://[fc00::1]/'), /Blocked/);
+    await assert.rejects(() => validateOutboundUrl('https://[::ffff:127.0.0.1]/'), /Blocked/);
+    await assert.rejects(() => validateOutboundUrl('https://2130706433/'), /Blocked/);
+    await assert.rejects(() => validateOutboundUrl('https://0177.0.0.1/'), /Blocked/);
     await assert.rejects(
       () => validateOutboundUrl('https://evil.test/', { lookupFn: async () => [{ address: '192.168.1.10', family: 4 }] }),
       /blocked IP/i
     );
     await assert.rejects(() => safeFetch('https://example.com', { method: 'DELETE' }), /not allowed/i);
+
+    // Pinned IP & streaming 1 MB cap test with mock transport
+    const { EventEmitter } = require('events');
+    let observedPinnedIp = null;
+    const fakeTransport = {
+      request(opts, cb) {
+        opts.lookup('rebind.example', {}, (_err, ip) => { observedPinnedIp = ip; });
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          res.headers = {};
+          res.destroy = () => { res.destroyed = true; };
+          cb(res);
+          // Stream > 1 MB in two chunks
+          res.emit('data', Buffer.alloc(600 * 1024));
+          res.emit('data', Buffer.alloc(600 * 1024));
+          res.emit('end');
+        };
+        return req;
+      },
+    };
+    await assert.rejects(
+      () => safeFetch('https://rebind.example/data', { method: 'GET' }, {
+        lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
+        transport: fakeTransport,
+      }),
+      /maximum allowed size/i
+    );
+    assert.equal(observedPinnedIp, '93.184.216.34');
   });
 
   it('2. Disables demo mode in production and prevents RBAC role fallback', async () => {
@@ -328,5 +364,76 @@ describe('Stage 1 Security Hardening Verification', () => {
       companyId: companyA._id,
     });
     assert.equal(noSql.status, 200);
+  });
+
+  it('8. Supports email verification flow, legacy user backfill, backward-compatible plaintext mfaSecret, and optional REDIS_URL', async () => {
+    const emailService = require('../services/emailService');
+    emailService.clearOutbox();
+
+    const regEmail = `verify_${process.pid}@test.local`;
+    const reg = await api('POST', '/api/auth/register', {
+      body: { name: 'Verify Me', email: regEmail, password: 'Password!12345' },
+    });
+    assert.equal(reg.status, 201);
+
+    const outbox = emailService.getOutbox();
+    const verMail = outbox.find((m) => m.to === regEmail && m.category === 'email_verification');
+    assert.ok(verMail && verMail.metadata?.token, 'verification email must be queued in outbox');
+
+    const confirm = await api('POST', '/api/auth/email/verify/confirm', {
+      body: { token: verMail.metadata.token },
+    });
+    assert.equal(confirm.status, 200);
+    assert.equal(confirm.data.user.emailVerified, true);
+
+    // Legacy user without emailVerified field is backfilled by initializeDatabaseState
+    await User.collection.insertOne({
+      name: 'Legacy User',
+      email: `legacy_${process.pid}@test.local`,
+      passwordHash: await User.hashPassword('StrongPass!1234'),
+      role: 'broker',
+      status: 'active',
+    });
+    await app.initializeDatabaseState();
+    const migrated = await User.findOne({ email: `legacy_${process.pid}@test.local` });
+    assert.equal(migrated.emailVerified, true);
+
+    // Backward-compatible plaintext mfaSecret still verifies TOTP
+    const plainSecret = speakeasy.generateSecret({ length: 20 }).base32;
+    const legacyMfaUser = await User.create({
+      name: 'Legacy MFA',
+      email: `legacymfa_${process.pid}@test.local`,
+      passwordHash: await User.hashPassword('StrongPass!1234'),
+      mfaEnabled: true,
+      mfaSecret: plainSecret,
+      emailVerified: true,
+      status: 'active',
+    });
+    const { session: mfaSess } = await Session.createSession({ user: legacyMfaUser._id, deviceId: 'leg-dev' });
+    const code = speakeasy.totp({ secret: plainSecret, encoding: 'base32' });
+    const mfaRes = await authService.verifyMfa({ sessionId: mfaSess._id, code, method: 'totp' });
+    assert.equal(mfaRes.success, true);
+    assert.ok(mfaRes.refreshToken);
+
+    // config/env.js allows REDIS_URL to be omitted in production
+    const saved = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.MONGODB_URI = 'mongodb+srv://u:p@cluster.mongodb.net/db';
+      process.env.JWT_SECRET = 'a_real_random_jwt_secret_value_over_32_characters_long';
+      process.env.INTEGRATION_ENCRYPTION_KEY = 'a_real_random_enc_key_value_over_32_characters_long';
+      process.env.CORS_ORIGIN = 'https://app.example.com';
+      process.env.APP_BASE_URL = 'https://app.example.com';
+      process.env.EMAIL_PROVIDER = 'resend';
+      process.env.RESEND_API_KEY = 're_test_123';
+      process.env.STORAGE_PROVIDER = 's3';
+      process.env.S3_BUCKET = 'freight-docs';
+      process.env.S3_ACCESS_KEY_ID = 'key123';
+      process.env.S3_SECRET_ACCESS_KEY = 'sec123';
+      delete process.env.REDIS_URL;
+      assert.equal(validateEnv().valid, true);
+    } finally {
+      process.env = saved;
+    }
   });
 });

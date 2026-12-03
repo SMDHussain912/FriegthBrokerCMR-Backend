@@ -997,6 +997,75 @@ async function deleteAccount({ userId, password, confirm = false }) {
   return { success: true, message: 'Account deleted successfully' };
 }
 
+async function requestEmailVerification(params) {
+  const { userId } = params;
+  const user = await User.findById(userId);
+  if (!user) {
+    return { success: false, code: 'USER_NOT_FOUND', message: 'User not found' };
+  }
+  if (user.emailVerified) {
+    return { success: true, alreadyVerified: true, message: 'Email is already verified.' };
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  user.emailVerificationToken = crypto.createHash('sha256').update(token).digest('hex');
+  user.emailVerificationExpires = new Date(Date.now() + 60 * 60 * 1000);
+  await user.save();
+
+  const emailService = require('./emailService');
+  await emailService.sendVerificationEmail({
+    to: user.email,
+    name: user.name,
+    verificationToken: token,
+    expiresMinutes: 60,
+  });
+
+  await recordAuditEvent({
+    action: 'EMAIL_VERIFICATION_REQUESTED',
+    entityType: 'User',
+    entityId: user._id,
+    actor: user,
+    summary: `Email verification requested for ${user.email}`,
+    severity: 'info',
+  });
+
+  return { success: true, message: 'Verification email sent.' };
+}
+
+async function confirmEmailVerification(params) {
+  const { token } = params;
+  if (!token || typeof token !== 'string') {
+    return { success: false, code: 'TOKEN_REQUIRED', message: 'Verification token is required' };
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
+  const user = await User.findOne({
+    emailVerificationToken: tokenHash,
+    emailVerificationExpires: { $gt: new Date() },
+  }).select('+emailVerificationToken +emailVerificationExpires');
+
+  if (!user) {
+    return { success: false, code: 'INVALID_VERIFICATION_TOKEN', message: 'Invalid or expired verification token' };
+  }
+
+  user.emailVerified = true;
+  user.emailVerifiedAt = new Date();
+  user.emailVerificationToken = undefined;
+  user.emailVerificationExpires = undefined;
+  await user.save();
+
+  await recordAuditEvent({
+    action: 'EMAIL_VERIFIED',
+    entityType: 'User',
+    entityId: user._id,
+    actor: user,
+    summary: `Email verified for ${user.email}`,
+    severity: 'info',
+  });
+
+  return { success: true, user: user.toSafeJSON(), message: 'Email verified successfully.' };
+}
+
 module.exports = {
   authenticate,
   verifyMfa,
@@ -1011,6 +1080,8 @@ module.exports = {
   changePassword,
   requestPasswordReset,
   confirmPasswordReset,
+  requestEmailVerification,
+  confirmEmailVerification,
   addPasskey,
   removePasskey,
   trustDevice,
