@@ -279,7 +279,6 @@ const ROLE_PERMISSIONS = {
 
 function getEffectiveRole(req) {
   if (req?.membership?.role) return req.membership.role;
-  if (req?.isDemoMode && req?.user?.role) return req.user.role;
   return null;
 }
 

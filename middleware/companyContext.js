@@ -85,6 +85,14 @@ const requireCompanyContext = async (req, res, next) => {
     }
 
     if (isExplicitDemo) {
+      const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+      if (isProd && process.env.ENABLE_DEMO_MODE !== 'true') {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: Demo mode is disabled in production.',
+          code: 'DEMO_MODE_DISABLED'
+        });
+      }
       req.isDemoMode = true;
       return next();
     }

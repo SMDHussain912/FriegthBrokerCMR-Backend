@@ -1,5 +1,6 @@
 const IntegrationConfig = require('../models/IntegrationConfig');
 const { recordAuditEvent } = require('./auditService');
+const { validateOutboundUrl, safeFetch, OutboundUrlError } = require('./urlSafety');
 const {
   encryptCredentials,
   decryptCredentials,
@@ -125,9 +126,17 @@ async function invokeRealHttpProvider(cfg, adapterType, payload, creds) {
       if (creds.apiKey) headers.Authorization = `Bearer ${creds.apiKey}`;
       if (creds.webKey) headers['X-Web-Key'] = creds.webKey;
 
-      const method = payload?.method || 'POST';
-      const url = payload?.path ? `${baseUrl}/${String(payload.path).replace(/^\//, '')}` : baseUrl;
-      const res = await fetch(url, {
+      const method = String(payload?.method || 'POST').toUpperCase();
+      const rawPath = payload?.path ? String(payload.path).replace(/^\//, '') : '';
+      const url = rawPath ? `${baseUrl}/${rawPath}` : baseUrl;
+
+      const baseParsed = new URL(baseUrl);
+      const targetParsed = new URL(url);
+      if (targetParsed.origin !== baseParsed.origin) {
+        throw new ExternalAdapterError(400, 'INVALID_PATH', 'Adapter path cannot change target origin.');
+      }
+
+      const res = await safeFetch(url, {
         method,
         headers,
         body: method === 'GET' ? undefined : JSON.stringify(payload || {}),
@@ -135,12 +144,15 @@ async function invokeRealHttpProvider(cfg, adapterType, payload, creds) {
       });
 
       if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        const err = new ExternalAdapterError(res.status >= 500 ? 503 : res.status, 'PROVIDER_HTTP_ERROR', `Provider returned HTTP ${res.status}: ${text.slice(0, 200)}`);
-        throw err;
+        throw new ExternalAdapterError(
+          res.status >= 500 ? 503 : res.status,
+          'PROVIDER_HTTP_ERROR',
+          `Provider returned HTTP ${res.status}`
+        );
       }
 
-      const data = await res.json().catch(() => ({}));
+      let data = {};
+      try { data = res.json(); } catch { data = {}; }
       const sourceTimestamp = data?.sourceTimestamp || res.headers.get('date') || new Date().toISOString();
       return { data, sourceTimestamp };
     },
@@ -171,7 +183,20 @@ async function configureAdapter(req, adapterType, body = {}) {
 
   if (body.providerName !== undefined) cfg.providerName = String(body.providerName).trim() || 'default';
   if (body.enabled !== undefined) cfg.enabled = Boolean(body.enabled);
-  if (body.baseUrl !== undefined) cfg.baseUrl = String(body.baseUrl).trim();
+  if (body.baseUrl !== undefined) {
+    const trimmedUrl = String(body.baseUrl).trim();
+    if (trimmedUrl) {
+      try {
+        await validateOutboundUrl(trimmedUrl);
+      } catch (err) {
+        if (err instanceof OutboundUrlError) {
+          throw new ExternalAdapterError(err.status, err.code, err.message);
+        }
+        throw err;
+      }
+    }
+    cfg.baseUrl = trimmedUrl;
+  }
   if (body.timeoutMs !== undefined) cfg.timeoutMs = Math.max(500, Math.min(60000, Number(body.timeoutMs) || 8000));
   if (body.maxRetries !== undefined) cfg.maxRetries = Math.max(0, Math.min(5, Number(body.maxRetries) || 2));
   if (body.failureThreshold !== undefined) cfg.circuitBreaker.failureThreshold = Math.max(1, Math.min(20, Number(body.failureThreshold) || 3));

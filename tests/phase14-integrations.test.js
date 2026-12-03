@@ -39,6 +39,7 @@ const api = async (method, urlPath, { headers: extra = {}, body } = {}) => {
 
 describe('Phase 14 — Real External Integrations E2E', () => {
   before(async () => {
+    process.env.ALLOW_INSECURE_LOCAL_ADAPTER_IN_TEST = 'true';
     await mongoose.connect(TEST_DB_URI);
 
     await new Promise((resolve) => {
@@ -91,6 +92,7 @@ describe('Phase 14 — Real External Integrations E2E', () => {
   });
 
   after(async () => {
+    delete process.env.ALLOW_INSECURE_LOCAL_ADAPTER_IN_TEST;
     if (server) { server.closeAllConnections?.(); await new Promise((r) => server.close(r)); }
     if (mockServer) { mockServer.closeAllConnections?.(); await new Promise((r) => mockServer.close(r)); }
     await mongoose.connection.dropDatabase();
