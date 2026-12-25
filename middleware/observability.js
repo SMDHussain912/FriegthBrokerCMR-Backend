@@ -9,7 +9,10 @@ const metrics = {
 };
 
 function observabilityMiddleware(req, res, next) {
-  const requestId = req.headers['x-request-id'] || crypto.randomUUID();
+  const incomingId = req.headers['x-request-id'];
+  const requestId = typeof incomingId === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(incomingId)
+    ? incomingId
+    : crypto.randomUUID();
   req.requestId = requestId;
   res.setHeader('X-Request-Id', requestId);
 
