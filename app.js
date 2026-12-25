@@ -58,6 +58,11 @@ app.use(rateLimiter({
   skip: (req) => String(req.path || '').startsWith('/api/health'),
 }));
 
+// Parse bounded request bodies before credential limiters so account-aware keys
+// can use req.body.email instead of treating every login as "unknown".
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: false, limit: '100kb', parameterLimit: 100 }));
+
 // Stricter rate limit on credential/mutation auth endpoints (not /api/auth/me).
 const authStrictLimiter = rateLimiter({ windowMs: 60 * 1000, max: 20, prefix: 'rl:auth:' });
 app.use('/api/auth/login', authStrictLimiter, perAccountLoginLimiter);
@@ -66,10 +71,6 @@ app.use('/api/auth/password/reset/request', authStrictLimiter);
 app.use('/api/auth/password/reset/confirm', authStrictLimiter);
 app.use('/api/auth/email/verify', authStrictLimiter);
 app.use('/api/auth/mfa/verify', authStrictLimiter, mfaVerifyLimiter);
-
-// Express body parsers
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
 
 // HTTP request logging (development: colored console output)
 app.use(morgan('dev'));
