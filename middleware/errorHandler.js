@@ -11,21 +11,20 @@ const errorHandler = (err, req, res, next) => {
   // Handle Mongoose validation errors
   if (err.name === 'ValidationError') {
     statusCode = 400;
-    const errors = Object.values(err.errors).map((e) => e.message);
-    message = `Validation Error: ${errors.join(', ')}`;
+    message = 'Invalid request data';
   }
 
   // Handle Mongoose cast errors (e.g. invalid ObjectId)
   if (err.name === 'CastError') {
     statusCode = 400;
-    message = `Invalid format for resource ID: ${err.value}`;
+    message = 'Invalid resource identifier';
   }
 
   // Handle duplicate key error (code 11000)
   if (err.code === 11000) {
     statusCode = 409;
     const field = Object.keys(err.keyValue || {})[0] || 'field';
-    message = `Duplicate value error: ${field} already exists`;
+    message = `A record with this ${field} already exists`;
   }
 
   if (statusCode >= 500) {
