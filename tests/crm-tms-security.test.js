@@ -123,7 +123,7 @@ describe('CRM security and tenant isolation', () => {
   it('enforces role permissions and rejects demo-mode company writes', async () => {
     const viewerCreate = await post('/api/crm/customers', viewerToken, { name: 'Blocked' }, { 'X-Company-Id': String(companyA._id) });
     assert.equal(viewerCreate.res.status, 403);
-    assert.equal(viewerCreate.body.code, 'FORBIDDEN_ROLE');
+    assert.equal(viewerCreate.body.code, 'FORBIDDEN_PERMISSION');
 
     const demoCreate = await post('/api/crm/customers', ownerToken, { name: 'Demo Co' }, { 'X-Company-Id': String(companyA._id), 'X-Demo-Mode': 'true' });
     assert.equal(demoCreate.res.status, 403);
@@ -238,8 +238,12 @@ describe('TMS workflows: stops, tenders, milestones and financials', () => {
       company: companyA._id, isDemoData: false, ownershipResolved: true, ownershipResolution: 'MIGRATED',
       legalName: 'TMS Carrier A', dotNumber: '900001', mcNumber: 'MC-900001', authorityStatus: 'ACTIVE',
       authorityGrantDate: new Date('2015-01-01'), safetyRating: 'SATISFACTORY', overallStatus: 'PASS',
+      fmcsaMetrics: { lastFmcsaCheck: new Date() },
       insurancePolicies: [{
-        policyType: 'AUTO_LIABILITY', insuranceProvider: 'Acme Insurance', policyNumber: 'POL-1',
+        policyType: 'CARGO', verificationStatus: 'VERIFIED', insuranceProvider: 'Acme Insurance', policyNumber: 'CARGO-1',
+        coverageLimit: 250000, effectiveDate: new Date('2025-01-01'), expirationDate: new Date(Date.now() + 120 * 86400000)
+      }, {
+        verificationStatus: 'VERIFIED', policyType: 'AUTO_LIABILITY', insuranceProvider: 'Acme Insurance', policyNumber: 'POL-1',
         coverageLimit: 1000000, effectiveDate: new Date('2025-01-01'), expirationDate: new Date(Date.now() + 31 * 86400000),
       }],
     });
@@ -301,6 +305,13 @@ describe('TMS workflows: stops, tenders, milestones and financials', () => {
     const badStatus = await patch(`/api/tms/tenders/${tender.body.tender._id}`, ownerToken, { status: 'accepted' }, { 'X-Company-Id': String(companyB._id) });
     assert.equal(badStatus.res.status, 403);
 
+    // A tender must not bypass the assignment vetting engine.
+    await Carrier.updateOne({ _id: carrierA._id }, { $set: { authorityStatus: 'REVOKED' } });
+    const blocked = await patch(`/api/tms/tenders/${tender.body.tender._id}`, ownerToken, { status: 'accepted' }, { 'X-Company-Id': String(companyA._id) });
+    assert.equal(blocked.res.status, 422);
+    assert.equal(blocked.body.code, 'CARRIER_NOT_ELIGIBLE');
+    assert.equal((await Load.findById(loadA._id)).status, 'POSTED');
+    await Carrier.updateOne({ _id: carrierA._id }, { $set: { authorityStatus: 'ACTIVE' } });
     const accepted = await patch(`/api/tms/tenders/${tender.body.tender._id}`, ownerToken, { status: 'accepted' }, { 'X-Company-Id': String(companyA._id) });
     assert.equal(accepted.res.status, 200);
     assert.ok(accepted.body.tender.respondedAt);

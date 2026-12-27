@@ -60,11 +60,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -116,8 +116,8 @@ describe('Carrier Contacts, Equipment, Drivers', () => {
     const { status, json } = await getReq(`/api/carriers/${carrierId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const contactId = json.carrier.contacts[0]._id;
-    const u = await req(`/api/carriers/${carrierId}/contacts/${contactId}`, ownerToken, {
+    const contactId = (await json()).carrier.contacts[0]._id;
+    const u = await req(`/api/carriers/${carrierId}/contacts/${contactId}`, ownerToken, { method: "PATCH",
       'X-Company-Id': String(companyA),
       body: { phone: '555-111-2222', department: 'Logistics' }
     });
@@ -178,8 +178,8 @@ describe('Carrier Contacts, Equipment, Drivers', () => {
     const { status, json } = await getReq(`/api/carriers/${carrierId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const driverId = json.carrier.drivers[0]._id;
-    const u = await req(`/api/carriers/${carrierId}/drivers/${driverId}`, ownerToken, {
+    const driverId = (await json()).carrier.drivers[0]._id;
+    const u = await req(`/api/carriers/${carrierId}/drivers/${driverId}`, ownerToken, { method: "PATCH",
       'X-Company-Id': String(companyA),
       body: { status: 'on_leave', medicalExpiration: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString() }
     });
@@ -194,8 +194,8 @@ describe('Carrier Contacts, Equipment, Drivers', () => {
     const { status, json } = await getReq(`/api/carriers/${carrierId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const contactId = json.carrier.contacts[0]._id;
-    const d = await req(`/api/carriers/${carrierId}/contacts/${contactId}`, ownerToken, {
+    const contactId = (await json()).carrier.contacts[0]._id;
+    const d = await req(`/api/carriers/${carrierId}/contacts/${contactId}`, ownerToken, { method: "DELETE",
       'X-Company-Id': String(companyA)
     });
     assert.equal(d.status, 200);
@@ -224,7 +224,7 @@ describe('Carrier Contacts, Equipment, Drivers', () => {
     });
     assert.equal(status, 403);
     const body = await json();
-    assert.equal(body.code, 'DEMO_NOT_ALLOWED');
+    assert.equal(body.code, 'DEMO_READ_ONLY');
   });
 
   it('10. Cross-company denied', async () => {

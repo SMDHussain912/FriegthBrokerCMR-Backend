@@ -11,6 +11,8 @@ const tenderSchema = new mongoose.Schema({
   loadNumber: { type: String, required: true },
   carrier: { type: mongoose.Schema.Types.ObjectId, ref: 'Carrier', required: true, index: true },
   carrierName: { type: String, required: true },
+  notes: { type: String, trim: true, maxlength: 2000 },
+  currency: { type: String, trim: true, uppercase: true, default: 'USD', maxlength: 8 },
   // Tender details
   tenderNumber: { type: String, required: true, trim: true, uppercase: true, index: true },
   status: {

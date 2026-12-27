@@ -1,7 +1,17 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
+// Route integration with a deterministic HTTP boundary. No provider credentials or external writes.
+const urlSafety = require('../services/urlSafety');
+const IntegrationConfig = require('../models/IntegrationConfig');
+const originalFetch = urlSafety.safeFetch;
+urlSafety.safeFetch = async (url, options) => {
+  const adapter = options.headers['X-Adapter-Type'];
+  assert.equal(url, 'https://provider.example/' + adapter);
+  return { ok: true, status: 200, headers: new Headers(), json: () => JSON.parse(options.body) };
+};
 const app = require('../app');
+urlSafety.safeFetch = originalFetch;
 const { signToken } = require('../middleware/auth');
 const { dropTestDatabase } = require('./helpers/testDb');
 
@@ -40,6 +50,10 @@ before(async () => {
 
   await insert('memberships', { user: ownerId, company: companyA, role: 'broker_owner', isActive: true });
 
+  const adapters = ['fmcsa','insurance','gps_eld','maps','eta','ocr','accounting','load_board','webhook'];
+  await IntegrationConfig.insertMany(adapters.map(adapterType => ({
+    company: companyA, adapterType, enabled: true, baseUrl: 'https://provider.example/' + adapterType
+  })));
   await new Promise((resolve) => { server = app.listen(0, () => { baseUrl = `http://localhost:${server.address().port}`; resolve(); }); });
 });
 
@@ -101,7 +115,7 @@ describe('External Adapters', () => {
     const body = await json();
     assert.equal(body.success, true);
     assert.equal(body.adapter, 'fmcsa');
-    assert.ok(body.data.dotNumber === '123456' || body.data.data.dotNumber === '123456');
+    assert.equal(body.data.result.dotNumber, '123456');
   });
 
   it('3. Executes insurance adapter', async () => {

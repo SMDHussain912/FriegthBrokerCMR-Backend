@@ -14,6 +14,8 @@ const expenseLineItemSchema = new mongoose.Schema({
 
 const expenseSchema = new mongoose.Schema({
   company: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true, index: true },
+  carrierId: { type: mongoose.Schema.Types.ObjectId, ref: 'Carrier' },
+  category: { type: String, enum: ['fuel', 'tolls', 'detention', 'accessorial', 'maintenance', 'insurance', 'permits', 'other'] },
   expenseNumber: { type: String, required: true, trim: true, index: true },
   status: { type: String, enum: ['draft', 'submitted', 'approved', 'partial', 'paid', 'void'], default: 'draft', index: true },
   currency: { type: String, trim: true, uppercase: true, default: 'USD', index: true },

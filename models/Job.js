@@ -28,7 +28,7 @@ const jobSchema = new mongoose.Schema({
 // Indexes for job queue processing
 jobSchema.index({ company: 1, status: 1, scheduledAt: 1 });
 jobSchema.index({ company: 1, type: 1, status: 1 });
-jobSchema.index({ idempotencyKey: 1, company: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $exists: true, $ne: null }, isDemoData: false } });
+jobSchema.index({ idempotencyKey: 1, company: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' }, isDemoData: false, status: { $in: ['pending', 'running'] } } });
 jobSchema.index({ status: 1, scheduledAt: 1, company: 1 });
 
 jobSchema.methods.isRetryable = function () {

@@ -55,11 +55,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -147,7 +147,7 @@ describe('Notification Delivery (CRM)', () => {
     const { status, json } = await getReq('/api/notifications/delivery', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const deliveryId = json.deliveries[0]._id;
+    const deliveryId = (await json()).deliveries[0]._id;
     const g = await getReq(`/api/notifications/delivery/${deliveryId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });

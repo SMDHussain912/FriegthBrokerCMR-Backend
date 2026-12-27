@@ -57,11 +57,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -96,7 +96,7 @@ describe('Customer Invoices', () => {
     assert.equal(body.invoice.customer, String(customerId));
     assert.equal(body.invoice.status, 'draft');
     assert.equal(body.invoice.amount, 2650);
-    assert.equal(body.invoice.balanceDue(), 2650);
+    assert.equal(body.invoice.balanceDue, 2650);
     assert.equal(body.invoice.lineItems.length, 2);
     assert.equal(body.invoice.lineItems[0].amount, 2500);
     assert.equal(body.invoice.lineItems[1].amount, 150);
@@ -118,7 +118,7 @@ describe('Customer Invoices', () => {
     const { status, json } = await getReq('/api/invoices', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const invId = json.invoices[0]._id;
+    const invId = (await json()).invoices[0]._id;
     const g = await getReq(`/api/invoices/${invId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });
@@ -126,14 +126,14 @@ describe('Customer Invoices', () => {
     const gb = await g.json();
     assert.equal(gb.success, true);
     assert.equal(gb.invoice.invoiceNumber, 'INV-00001');
-    assert.equal(gb.invoice.balanceDue(), 2650);
+    assert.equal(gb.invoice.balanceDue, 2650);
   });
 
   it('4. Records a payment reducing balance due', async () => {
     const { status, json } = await getReq('/api/invoices', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const invId = json.invoices[0]._id;
+    const invId = (await json()).invoices[0]._id;
     const p = await req(`/api/invoices/${invId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 1000 }
@@ -142,7 +142,7 @@ describe('Customer Invoices', () => {
     const pb = await p.json();
     assert.equal(pb.success, true);
     assert.equal(pb.invoice.paidAmount, 1000);
-    assert.equal(pb.invoice.balanceDue(), 1650);
+    assert.equal(pb.invoice.balanceDue, 1650);
     assert.equal(pb.invoice.status, 'draft');
   });
 
@@ -150,7 +150,7 @@ describe('Customer Invoices', () => {
     const { status, json } = await getReq('/api/invoices', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const invId = json.invoices[0]._id;
+    const invId = (await json()).invoices[0]._id;
     const p = await req(`/api/invoices/${invId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 999999 }
@@ -164,13 +164,13 @@ describe('Customer Invoices', () => {
     const { status, json } = await getReq('/api/invoices', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const invId = json.invoices[0]._id;
+    const invId = (await json()).invoices[0]._id;
     // Mark paid via full payment
     await req(`/api/invoices/${invId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 1650 }
     });
-    const u = await req(`/api/invoices/${invId}`, ownerToken, {
+    const u = await req(`/api/invoices/${invId}`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA),
       body: { notes: 'should fail - paid' }
     });
@@ -186,7 +186,7 @@ describe('Customer Invoices', () => {
       lineItems: [{ description: 'Void test', quantity: 1, unitPrice: 100 }],
       isDemoData: false,
     })).insertedId;
-    const v = await req(`/api/invoices/${inv2}/void`, ownerToken, {
+    const v = await req(`/api/invoices/${inv2}/void`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA)
     });
     assert.equal(v.status, 200);

@@ -434,7 +434,9 @@ describe('Carrier Tenant Isolation Security Tests', () => {
       }
     });
     assert.equal(ownerResponse.status, 200);
-    assert.deepEqual((await ownerResponse.json()).capabilities, { canCreate: true, canManage: true });
+    const ownerContext = await ownerResponse.json();
+    assert.deepEqual(ownerContext.compliance, { history: true, qualify: true, decide: true });
+    assert.deepEqual(ownerContext.capabilities, { canCreate: true, canManage: true });
 
     const restrictedResponse = await fetch(`${baseUrl}/api/carriers/context`, {
       headers: {
@@ -449,7 +451,9 @@ describe('Carrier Tenant Isolation Security Tests', () => {
       headers: { Authorization: `Bearer ${tokenUser1}`, 'X-Demo-Mode': 'true' }
     });
     assert.equal(demoResponse.status, 200);
-    assert.deepEqual((await demoResponse.json()).capabilities, { canCreate: false, canManage: false });
+    const demoContext = await demoResponse.json();
+    assert.deepEqual(demoContext.compliance, { history: false, qualify: false, decide: false });
+    assert.deepEqual(demoContext.capabilities, { canCreate: false, canManage: false });
   });
 
   it('14. Carrier creation validates required fields and derives ownership from the verified company', async () => {

@@ -57,11 +57,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -97,7 +97,7 @@ describe('Credit Notes', () => {
     assert.equal(body.creditNote.customer, String(customerId));
     assert.equal(body.creditNote.status, 'draft');
     assert.equal(body.creditNote.amount, 375);
-    assert.equal(body.creditNote.balanceDue(), 375);
+    assert.equal(body.creditNote.balanceDue, 375);
     assert.equal(body.creditNote.lineItems.length, 2);
     assert.equal(body.creditNote.lineItems[0].amount, 300);
     assert.equal(body.creditNote.lineItems[1].amount, 75);
@@ -119,7 +119,7 @@ describe('Credit Notes', () => {
     const { status, json } = await getReq('/api/credit-notes', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const cnId = json.creditNotes[0]._id;
+    const cnId = (await json()).creditNotes[0]._id;
     const g = await getReq(`/api/credit-notes/${cnId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });
@@ -127,14 +127,14 @@ describe('Credit Notes', () => {
     const gb = await g.json();
     assert.equal(gb.success, true);
     assert.equal(gb.creditNote.creditNoteNumber, 'CN-00001');
-    assert.equal(gb.creditNote.balanceDue(), 375);
+    assert.equal(gb.creditNote.balanceDue, 375);
   });
 
   it('4. Applies a credit note reducing balance due', async () => {
     const { status, json } = await getReq('/api/credit-notes', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const cnId = json.creditNotes[0]._id;
+    const cnId = (await json()).creditNotes[0]._id;
     const p = await req(`/api/credit-notes/${cnId}/apply`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 150 }
@@ -143,7 +143,7 @@ describe('Credit Notes', () => {
     const pb = await p.json();
     assert.equal(pb.success, true);
     assert.equal(pb.creditNote.appliedAmount, 150);
-    assert.equal(pb.creditNote.balanceDue(), 225);
+    assert.equal(pb.creditNote.balanceDue, 225);
     assert.equal(pb.creditNote.status, 'draft');
   });
 
@@ -151,7 +151,7 @@ describe('Credit Notes', () => {
     const { status, json } = await getReq('/api/credit-notes', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const cnId = json.creditNotes[0]._id;
+    const cnId = (await json()).creditNotes[0]._id;
     const p = await req(`/api/credit-notes/${cnId}/apply`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 999999 }
@@ -165,13 +165,13 @@ describe('Credit Notes', () => {
     const { status, json } = await getReq('/api/credit-notes', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const cnId = json.creditNotes[0]._id;
+    const cnId = (await json()).creditNotes[0]._id;
     // Mark applied via full application
     await req(`/api/credit-notes/${cnId}/apply`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 225 }
     });
-    const u = await req(`/api/credit-notes/${cnId}`, ownerToken, {
+    const u = await req(`/api/credit-notes/${cnId}`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA),
       body: { notes: 'should fail - applied' }
     });
@@ -181,13 +181,13 @@ describe('Credit Notes', () => {
   });
 
   it('7. Voids a draft credit note', async () => {
-    const cn2 = (await insert('creditNotes', {
+    const cn2 = (await insert('creditnotes', {
       company: companyA, customer: customerId, creditNoteNumber: 'CN-VOID-01',
       status: 'draft', currency: 'USD', amount: 100, appliedAmount: 0,
       lineItems: [{ description: 'Void test', quantity: 1, unitPrice: 100 }],
       isDemoData: false,
     })).insertedId;
-    const v = await req(`/api/credit-notes/${cn2}/void`, ownerToken, {
+    const v = await req(`/api/credit-notes/${cn2}/void`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA)
     });
     assert.equal(v.status, 200);

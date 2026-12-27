@@ -112,7 +112,7 @@ async function listExpenses(req, query = {}) {
     total,
     page,
     limit,
-    expenses: items.map((i) => i.toObject())
+    expenses: items.map((i) => ({ ...i.toObject(), balanceDue: i.balanceDue() }))
   };
 }
 
@@ -158,13 +158,13 @@ async function createExpense(req, body) {
     metadata: { expenseNumber: doc.expenseNumber, carrier: doc.carrierId, amount: doc.amount, currency: doc.currency },
     isDemoData: Boolean(req.isDemoMode)
   });
-  return { success: true, expense: doc.toObject() };
+  return { success: true, expense: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function getExpense(req, id) {
   assertCompany(req, { allowDemo: true }); if (!req.isDemoMode) assertRole(req, EXPENSE_READ_ROLES, 'read expenses');
   const doc = await findTenantDoc(Expense, req, id, 'Expense');
-  return { success: true, expense: doc.toObject() };
+  return { success: true, expense: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function updateExpense(req, id, body) {
@@ -202,7 +202,7 @@ async function updateExpense(req, id, body) {
       isDemoData: false
     });
   }
-  return { success: true, expense: doc.toObject() };
+  return { success: true, expense: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function voidExpense(req, id) {
@@ -224,7 +224,7 @@ async function voidExpense(req, id) {
     metadata: { expenseNumber: doc.expenseNumber, previousStatus: doc.status },
     isDemoData: false
   });
-  return { success: true, expense: doc.toObject() };
+  return { success: true, expense: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function recordExpensePayment(req, id, body) {
@@ -251,7 +251,7 @@ async function recordExpensePayment(req, id, body) {
     metadata: { expenseNumber: doc.expenseNumber, amount, newPaidAmount: doc.paidAmount, newBalance: doc.balanceDue(), newStatus: doc.status },
     isDemoData: false
   });
-  return { success: true, expense: doc.toObject() };
+  return { success: true, expense: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 module.exports = {

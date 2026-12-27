@@ -111,7 +111,7 @@ async function listInvoices(req, query = {}) {
     total,
     page,
     limit,
-    invoices: items.map((i) => i.toObject())
+    invoices: items.map((i) => ({ ...i.toObject(), balanceDue: i.balanceDue() }))
   };
 }
 
@@ -154,13 +154,13 @@ async function createInvoice(req, body) {
     metadata: { invoiceNumber: doc.invoiceNumber, customer: doc.customer, amount: doc.amount, currency: doc.currency },
     isDemoData: Boolean(req.isDemoMode)
   });
-  return { success: true, invoice: doc.toObject() };
+  return { success: true, invoice: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function getInvoice(req, id) {
   assertCompany(req, { allowDemo: true }); if (!req.isDemoMode) assertRole(req, INVOICE_READ_ROLES, 'read invoices');
   const doc = await findTenantDoc(Invoice, req, id, 'Invoice');
-  return { success: true, invoice: doc.toObject() };
+  return { success: true, invoice: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function updateInvoice(req, id, body) {
@@ -198,7 +198,7 @@ async function updateInvoice(req, id, body) {
       isDemoData: false
     });
   }
-  return { success: true, invoice: doc.toObject() };
+  return { success: true, invoice: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function voidInvoice(req, id) {
@@ -220,7 +220,7 @@ async function voidInvoice(req, id) {
     metadata: { invoiceNumber: doc.invoiceNumber, previousStatus: doc.status },
     isDemoData: false
   });
-  return { success: true, invoice: doc.toObject() };
+  return { success: true, invoice: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function recordPayment(req, id, body) {
@@ -247,7 +247,7 @@ async function recordPayment(req, id, body) {
     metadata: { invoiceNumber: doc.invoiceNumber, amount, newPaidAmount: doc.paidAmount, newBalance: doc.balanceDue(), newStatus: doc.status },
     isDemoData: false
   });
-  return { success: true, invoice: doc.toObject() };
+  return { success: true, invoice: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 module.exports = {

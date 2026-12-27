@@ -58,6 +58,8 @@ async function sendTender(params) {
       carrierName: carrier.legalName,
       tenderNumber,
       offeredRate,
+      notes: params.notes,
+      currency: params.currency,
       offeredRatePerMile,
       expiresAt,
       sentBy,
@@ -134,6 +136,12 @@ async function acceptTender(params) {
     const tender = await Tender.findOne({ _id: tenderId, company: companyId }).session(session || null);
     if (!tender) throw new Error('Tender not found');
 
+    if (!['SENT','VIEWED'].includes(tender.status) || tender.expiresAt <= new Date()) {
+      const err = new Error('Tender is closed or expired.');
+      err.status = 409;
+      err.code = 'TENDER_NOT_OPEN';
+      throw err;
+    }
     const load = await Load.findOne({ _id: tender.load, company: companyId }).session(session || null);
     if (!load) throw new Error('Load not found in active company');
     if (load.assignedCarrier && String(load.assignedCarrier) !== String(tender.carrier)) {
@@ -147,7 +155,7 @@ async function acceptTender(params) {
     const assignmentResult = await assignCarrierToLoad({
       load,
       carrier,
-      actor: { assignedBy: String(userId), actorRole: 'carrier' },
+      actor: { assignedBy: String(userId), actorRole: params.actorRole || 'carrier' },
       loadModel: Load,
       assignmentModel: mongoose.model('CarrierAssignment'),
     });

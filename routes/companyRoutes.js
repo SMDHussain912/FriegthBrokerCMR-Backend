@@ -97,9 +97,9 @@ router.get('/', requireAuth, async (req, res, next) => {
     const memberships = await Membership.find({ user: req.user.id, isActive: true })
       .populate('company', 'name type slug status owner');
     const companies = memberships
-      .map((m) => m.company)
-      .filter(Boolean)
-      .map((company) => ({
+      .filter((membership) => membership.company)
+      .map(({ company, role }) => ({
+        role,
         id: String(company._id),
         name: company.name,
         type: company.type,

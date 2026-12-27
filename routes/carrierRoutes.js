@@ -1,3 +1,4 @@
+const { requirePermissions, roleHasPermission } = require('../services/rbac');
 const express = require('express');
 const mongoose = require('mongoose');
 const router = express.Router();
@@ -117,8 +118,15 @@ router.post('/', requireAuth, requireCompanyContext, async (req, res, next) => {
 });
 
 router.get('/context', requireAuth, requireCompanyContext, (req, res) => {
+  const allowed = (permission) => !req.isDemoMode &&
+    roleHasPermission(req.membership?.role, permission, req.membership?.customPermissions);
   return res.json({
     success: true,
+    compliance: {
+      history: allowed('VIEW_CARRIER_COMPLIANCE'),
+      qualify: allowed('RUN_CARRIER_VETTING'),
+      decide: allowed('MANAGE_CARRIER_COMPLIANCE')
+    },
     demoMode: Boolean(req.isDemoMode),
     role: req.membership?.role || null,
     capabilities: getCarrierCapabilities(req)
@@ -525,7 +533,7 @@ router.delete('/:carrierId/drivers/:driverId', requireAuth, requireCompanyContex
   }
 });
 
-const { requirePermissions } = require('../services/rbac');
+
 const { enforceCompanyStatus } = require('../middleware/companyStatus');
 const qualification = require('../services/carrierQualification');
 

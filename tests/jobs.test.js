@@ -50,11 +50,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -101,7 +101,7 @@ describe('Background Jobs', () => {
     assert.equal(status, 201);
     const body = await json();
     assert.equal(body.success, true);
-    assert.equal(body.fromCache, true);
+    assert.equal(body.fromCache, false);
 
     // Second call with same idempotency key should return cached job
     const { status: s2, json: j2 } = await req('/api/jobs', ownerToken, {
@@ -112,8 +112,10 @@ describe('Background Jobs', () => {
         payload: { to: 'user@example.com', subject: 'Hello', body: 'Test email' }
       }
     });
-    assert.equal(s2.status, 201);
-    assert.equal(j2.fromCache, true);
+    assert.equal(s2, 201);
+    const cached = await j2();
+    assert.equal(cached.fromCache, true);
+    assert.equal(cached.job._id, body.job._id);
   });
 
   it('3. Lists jobs with pagination', async () => {
@@ -133,7 +135,7 @@ describe('Background Jobs', () => {
     const { status, json } = await getReq('/api/jobs', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const jobId = json.jobs[0]._id;
+    const jobId = (await json()).jobs[0]._id;
     const g = await getReq(`/api/jobs/${jobId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });
@@ -168,7 +170,7 @@ describe('Background Jobs', () => {
       payload: { test: true }, retryCount: 0, maxRetries: 3,
       retryDelayMs: 1000, scheduledAt: new Date(), isDemoData: false
     });
-    const c = await req(`/api/jobs/${cancelJob.insertedId}`, ownerToken, {
+    const c = await req(`/api/jobs/${cancelJob.insertedId}`, ownerToken, { method: 'DELETE',
       'X-Company-Id': String(companyA)
     });
     assert.equal(c.status, 200);

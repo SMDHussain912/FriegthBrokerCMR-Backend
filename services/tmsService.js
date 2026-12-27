@@ -3,6 +3,7 @@ const Load = require('../models/Load');
 const Stop = require('../models/Stop');
 const LoadEvent = require('../models/LoadEvent');
 const Tender = require('../models/Tender');
+const tenderService = require('./tenderService');
 const Carrier = require('../models/Carrier');
 const Customer = require('../models/Customer');
 const { recordAuditEvent } = require('./auditService');
@@ -286,6 +287,13 @@ async function updateLoadStatus(req, loadId, body) {
 // Carrier matching and tendering
 // ---------------------------------------------------------------------------
 
+// Keep the TMS client contract while using the same records as the carrier portal.
+function toTmsTender(tender) {
+  const record = tender.toObject();
+  const states = { SENT: 'tendered', VIEWED: 'tendered', WITHDRAWN: 'cancelled' };
+  return { ...record, status: states[record.status] || record.status.toLowerCase(), rateOffered: record.offeredRate };
+}
+
 async function listTenders(req, loadId) {
   assertCompany(req);
   assertRole(req, READ_ROLES, 'read tenders');
@@ -293,7 +301,7 @@ async function listTenders(req, loadId) {
   const tenders = await Tender.find({ load: load._id, ...tenantFilter(req) })
     .populate('carrier', 'legalName dotNumber mcNumber overallStatus authorityStatus')
     .sort({ createdAt: -1 });
-  return { success: true, count: tenders.length, tenders };
+  return { success: true, count: tenders.length, tenders: tenders.map(toTmsTender) };
 }
 
 async function createTender(req, loadId, body) {
@@ -308,19 +316,19 @@ async function createTender(req, loadId, body) {
   if (load.status !== 'POSTED') {
     throw new TmsError(409, 'LOAD_NOT_TENDERABLE', `Only POSTED loads can be tendered (load is ${load.status}).`);
   }
-  const open = await Tender.findOne({ load: load._id, carrier: carrier._id, status: 'tendered', ...tenantFilter(req) });
+  const open = await Tender.findOne({ load: load._id, carrier: carrier._id, status: { $in: ['SENT', 'VIEWED', 'COUNTERED', 'ACCEPTED'] }, ...tenantFilter(req) });
   if (open) throw new TmsError(409, 'TENDER_ALREADY_OPEN', 'An open tender already exists for this load and carrier.');
-  const tender = await Tender.create({
-    company: req.companyId,
-    load: load._id,
-    carrier: carrier._id,
-    status: 'tendered',
-    rateOffered: body.rateOffered !== undefined ? Number(body.rateOffered) : undefined,
-    currency: body.currency ? String(body.currency).slice(0, 8) : 'USD',
-    notes: body.notes ? String(body.notes).trim().slice(0, 2000) : undefined,
-    expiresAt: body.expiresAt ? new Date(body.expiresAt) : undefined,
-    createdBy: req.user && req.user.id,
-    isDemoData: false,
+  const offeredRate = Number(body.rateOffered);
+  if (!Number.isFinite(offeredRate) || offeredRate <= 0) {
+    throw new TmsError(400, 'INVALID_RATE', 'Enter a positive offered rate.');
+  }
+  const expiresInHours = body.expiresAt ? (new Date(body.expiresAt).getTime() - Date.now()) / 3600000 : 24;
+  if (!Number.isFinite(expiresInHours) || expiresInHours <= 0) {
+    throw new TmsError(400, 'INVALID_EXPIRY', 'Choose a future expiration time.');
+  }
+  const tender = await tenderService.sendTender({
+    loadId: load._id, carrierId: carrier._id, companyId: req.companyId, sentBy: req.user.id,
+    offeredRate, expiresInHours, notes: body.notes, currency: body.currency,
   });
   await recordEvent(req, load._id, {
     type: 'tender',
@@ -331,37 +339,41 @@ async function createTender(req, loadId, body) {
   await audit(req, 'LOAD_TENDERED', 'Load', load._id, `Load ${load.loadNumber} tendered to ${carrier.legalName}`, {
     tenderId: String(tender._id), carrierId: String(carrier._id),
   });
-  return { success: true, tender };
+  return { success: true, tender: toTmsTender(tender) };
 }
 
 async function updateTenderStatus(req, tenderId, body) {
   assertCompany(req);
   assertRole(req, WRITE_ROLES, 'update tenders');
   ensureBody(body);
-  const tender = await findOwned(Tender, req, tenderId, 'Tender');
+  let tender = await findOwned(Tender, req, tenderId, 'Tender');
   const load = await findLoad(req, tender.load);
   const next = String(body.status || '');
   const allowed = ['accepted', 'rejected', 'cancelled', 'expired'];
   if (!allowed.includes(next)) throw new TmsError(400, 'INVALID_TENDER_STATUS', `status must be one of ${allowed.join(', ')}.`);
-  if (!['tendered'].includes(tender.status)) {
+  if (!['SENT', 'VIEWED'].includes(tender.status)) {
     throw new TmsError(409, 'TENDER_NOT_OPEN', `Tender is already ${tender.status}.`);
   }
   if (next === 'accepted' && load.status !== 'POSTED') {
     throw new TmsError(409, 'LOAD_NOT_ASSIGNABLE', `Load ${load.loadNumber} is already ${load.status} and cannot be awarded.`);
   }
-  tender.status = next;
-  tender.respondedAt = new Date();
-  await tender.save();
-
-  // Awarding a tender is the dispatch decision: the load moves to ASSIGNED and
-  // the carrier is recorded with the same fields the explicit assign path uses,
-  // so downstream dispatch and eligibility views see one consistent shape.
-  if (next === 'accepted') {
-    load.status = 'ASSIGNED';
-    load.assignedCarrier = tender.carrier;
-    load.assignedAt = new Date();
-    load.assignedBy = req.user && req.user.id;
-    await load.save();
+  const actor = { tenderId: tender._id, companyId: req.companyId, userId: req.user.id };
+  try {
+    if (next === 'accepted') {
+      const result = await tenderService.acceptTender({ ...actor, actorRole: req.membership.role });
+      tender = result.tender;
+    } else if (next === 'rejected') {
+      tender = await tenderService.rejectTender({ ...actor, reason: body.reason });
+    } else if (next === 'cancelled') {
+      tender = await tenderService.withdrawTender(actor);
+    } else {
+      if (tender.expiresAt > new Date()) throw new TmsError(409, 'TENDER_NOT_EXPIRED', 'Tender is still active.');
+      tender.expire();
+      await tender.save();
+    }
+  } catch (error) {
+    if (error.status || error.statusCode) throw new TmsError(error.status || error.statusCode, error.code || 'TENDER_CONFLICT', error.message);
+    throw error;
   }
 
   await recordEvent(req, load._id, {
@@ -385,7 +397,7 @@ async function updateTenderStatus(req, tenderId, body) {
       tenderId: String(tender._id), carrierId: String(tender.carrier),
     });
   }
-  return { success: true, tender };
+  return { success: true, tender: toTmsTender(tender) };
 }
 
 // ---------------------------------------------------------------------------

@@ -77,11 +77,16 @@ async function enqueueJob(req, body) {
   const retryDelayMs = body.retryDelayMs !== undefined ? Number(body.retryDelayMs) : 1000;
   if (!Number.isFinite(retryDelayMs) || retryDelayMs < 0) throw new JobError(400, 'INVALID_FIELD', 'retryDelayMs must be a non-negative number.');
   const scheduledAt = body.scheduledAt ? new Date(body.scheduledAt) : new Date();
-  const idempotencyKey = body.idempotencyKey ? String(body.idempotencyKey).trim() : undefined;
+  const idempotencyKey = body.idempotencyKey ? String(body.idempotencyKey).trim() || undefined : undefined;
 
-  // Idempotency: if a pending/running job with the same key exists, return it
+  const activeJob = {
+    company: req.companyId,
+    idempotencyKey,
+    isDemoData: Boolean(req.isDemoMode),
+    status: { $in: ['pending', 'running'] },
+  };
   if (idempotencyKey) {
-    const existing = await Job.findOne({ company: req.companyId, idempotencyKey, isDemoData: req.isDemoData, status: { $in: ['pending', 'running'] } });
+    const existing = await Job.findOne(activeJob);
     if (existing) return { success: true, job: existing.toObject(), fromCache: true };
   }
 
@@ -98,7 +103,14 @@ async function enqueueJob(req, body) {
     isDemoData: Boolean(req.isDemoMode),
     createdBy: req.user && req.user.id,
     updatedBy: req.user && req.user.id
+  }).catch(async (error) => {
+    // Another request may have enqueued the same active job since the lookup.
+    if (error.code !== 11000 || !idempotencyKey) throw error;
+    const existing = await Job.findOne(activeJob);
+    if (!existing) throw error;
+    return { success: true, job: existing.toObject(), fromCache: true };
   });
+  if (doc.fromCache) return doc;
   await recordAuditEvent({
     companyId: req.companyId || null,
     actorId: req.user && req.user.id,

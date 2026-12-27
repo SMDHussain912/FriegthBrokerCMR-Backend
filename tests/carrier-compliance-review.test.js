@@ -86,7 +86,7 @@ const req = async (path, token, headers = {}) => {
 };
 
 const carrierDoc = (company, overrides = {}) => {
-  const autoExpiration = overrides.autoExpiration || new Date('2027-01-01');
+  const autoExpiration = overrides.autoExpiration || new Date(Date.now() + 90 * 86400000);
   return {
     company,
     dotNumber: overrides.dotNumber || '1000000',

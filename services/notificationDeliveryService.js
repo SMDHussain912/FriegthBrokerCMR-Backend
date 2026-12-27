@@ -275,6 +275,12 @@ async function sendNotification(req, body) {
     deliveries.push(delivery);
   }
 
+  // Outbound delivery history belongs to the sender. The notification belongs to the recipient.
+  await NotificationDelivery.insertMany(deliveries.map(delivery => ({
+    ...delivery, company: req.companyId, notification: notification._id, user: req.user.id,
+    isDemoData: Boolean(req.isDemoMode)
+  })));
+
   await recordAuditEvent({
     companyId: req.companyId || null,
     actorId: req.user && req.user.id,

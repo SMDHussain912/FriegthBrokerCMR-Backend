@@ -113,7 +113,7 @@ async function listCreditNotes(req, query = {}) {
     total,
     page,
     limit,
-    creditNotes: items.map((i) => i.toObject())
+    creditNotes: items.map((i) => ({ ...i.toObject(), balanceDue: i.balanceDue() }))
   };
 }
 
@@ -160,13 +160,13 @@ async function createCreditNote(req, body) {
     metadata: { creditNoteNumber: doc.creditNoteNumber, customer: doc.customer, amount: doc.amount, currency: doc.currency },
     isDemoData: Boolean(req.isDemoMode)
   });
-  return { success: true, creditNote: doc.toObject() };
+  return { success: true, creditNote: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function getCreditNote(req, id) {
   assertCompany(req, { allowDemo: true }); if (!req.isDemoMode) assertRole(req, CREDIT_NOTE_READ_ROLES, 'read credit notes');
   const doc = await findTenantDoc(CreditNote, req, id, 'Credit Note');
-  return { success: true, creditNote: doc.toObject() };
+  return { success: true, creditNote: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function updateCreditNote(req, id, body) {
@@ -207,7 +207,7 @@ async function updateCreditNote(req, id, body) {
       isDemoData: false
     });
   }
-  return { success: true, creditNote: doc.toObject() };
+  return { success: true, creditNote: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function voidCreditNote(req, id) {
@@ -229,7 +229,7 @@ async function voidCreditNote(req, id) {
     metadata: { creditNoteNumber: doc.creditNoteNumber, previousStatus: doc.status },
     isDemoData: false
   });
-  return { success: true, creditNote: doc.toObject() };
+  return { success: true, creditNote: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 async function applyCreditNote(req, id, body) {
@@ -257,7 +257,7 @@ async function applyCreditNote(req, id, body) {
     metadata: { creditNoteNumber: doc.creditNoteNumber, amount, newAppliedAmount: doc.appliedAmount, newBalance: doc.balanceDue(), newStatus: doc.status },
     isDemoData: false
   });
-  return { success: true, creditNote: doc.toObject() };
+  return { success: true, creditNote: { ...doc.toObject(), balanceDue: doc.balanceDue() } };
 }
 
 module.exports = {

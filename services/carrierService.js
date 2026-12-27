@@ -70,10 +70,14 @@ function getCarrierCapabilities(req) {
   return { canCreate, canManage };
 }
 
-function rejectUnknownFields(body, allowedFields) {
+function ensureBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new CarrierApiError(400, 'INVALID_BODY', 'Request body must be a JSON object.');
   }
+}
+
+function rejectUnknownFields(body, allowedFields) {
+  ensureBody(body);
   const unknownFields = Object.keys(body).filter((field) => !allowedFields.has(field));
   if (unknownFields.length) {
     throw new CarrierApiError(400, 'INVALID_FIELDS', `Unsupported or protected fields: ${unknownFields.join(', ')}`);

@@ -115,6 +115,7 @@ app.use('/api/expenses', expenseRoutes);
 app.use('/api/credit-notes', creditNoteRoutes);
 app.use('/api/notifications/delivery', notificationDeliveryRoutes);
 app.use('/api/notifications/preferences', notificationPreferenceRoutes);
+app.use('/api/notifications', notificationPreferenceRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/financial/export', financeExportRoutes);
 app.use('/api/document-expiry', documentExpiryRoutes);

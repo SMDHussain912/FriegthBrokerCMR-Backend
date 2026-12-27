@@ -57,11 +57,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -96,7 +96,7 @@ describe('Expenses (Accessorial / Detention Charges)', () => {
     assert.equal(body.expense.carrierId, String(carrierId));
     assert.equal(body.expense.status, 'draft');
     assert.equal(body.expense.amount, 220);
-    assert.equal(body.expense.balanceDue(), 220);
+    assert.equal(body.expense.balanceDue, 220);
     assert.equal(body.expense.lineItems.length, 2);
     assert.equal(body.expense.lineItems[0].amount, 100);
     assert.equal(body.expense.lineItems[1].amount, 120);
@@ -118,7 +118,7 @@ describe('Expenses (Accessorial / Detention Charges)', () => {
     const { status, json } = await getReq('/api/expenses', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const expId = json.expenses[0]._id;
+    const expId = (await json()).expenses[0]._id;
     const g = await getReq(`/api/expenses/${expId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });
@@ -126,14 +126,14 @@ describe('Expenses (Accessorial / Detention Charges)', () => {
     const gb = await g.json();
     assert.equal(gb.success, true);
     assert.equal(gb.expense.expenseNumber, 'EXP-00001');
-    assert.equal(gb.expense.balanceDue(), 220);
+    assert.equal(gb.expense.balanceDue, 220);
   });
 
   it('4. Records a payment reducing balance due', async () => {
     const { status, json } = await getReq('/api/expenses', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const expId = json.expenses[0]._id;
+    const expId = (await json()).expenses[0]._id;
     const p = await req(`/api/expenses/${expId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 100 }
@@ -142,7 +142,7 @@ describe('Expenses (Accessorial / Detention Charges)', () => {
     const pb = await p.json();
     assert.equal(pb.success, true);
     assert.equal(pb.expense.paidAmount, 100);
-    assert.equal(pb.expense.balanceDue(), 120);
+    assert.equal(pb.expense.balanceDue, 120);
     assert.equal(pb.expense.status, 'draft');
   });
 
@@ -150,7 +150,7 @@ describe('Expenses (Accessorial / Detention Charges)', () => {
     const { status, json } = await getReq('/api/expenses', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const expId = json.expenses[0]._id;
+    const expId = (await json()).expenses[0]._id;
     const p = await req(`/api/expenses/${expId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 999999 }
@@ -164,13 +164,13 @@ describe('Expenses (Accessorial / Detention Charges)', () => {
     const { status, json } = await getReq('/api/expenses', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const expId = json.expenses[0]._id;
+    const expId = (await json()).expenses[0]._id;
     // Mark paid via full payment
     await req(`/api/expenses/${expId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 120 }
     });
-    const u = await req(`/api/expenses/${expId}`, ownerToken, {
+    const u = await req(`/api/expenses/${expId}`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA),
       body: { notes: 'should fail - paid' }
     });
@@ -186,7 +186,7 @@ describe('Expenses (Accessorial / Detention Charges)', () => {
       lineItems: [{ description: 'Void test', category: 'fuel', quantity: 1, unitPrice: 100 }],
       isDemoData: false,
     })).insertedId;
-    const v = await req(`/api/expenses/${exp2}/void`, ownerToken, {
+    const v = await req(`/api/expenses/${exp2}/void`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA)
     });
     assert.equal(v.status, 200);

@@ -14,6 +14,11 @@ const { getTrustedClientIp } = require('../middleware/rateLimiter');
  * @desc    Authenticate with email + password, create session, return tokens
  * @access  Public
  */
+router.get('/csrf', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ csrfToken: res.locals.csrfToken });
+});
+
 router.post('/login', async (req, res, next) => {
   try {
     const email = req.body.email ? String(req.body.email).trim().toLowerCase() : '';
@@ -42,7 +47,7 @@ router.post('/login', async (req, res, next) => {
     });
 
     if (!result.success) {
-      const status = result.code === 'ACCOUNT_INACTIVE' || result.code === 'NO_COMPANY_ACCESS' ? 403 : 401;
+      const status = ['ACCOUNT_INACTIVE', 'NO_COMPANY_ACCESS', 'DEMO_ACCOUNT_DISABLED'].includes(result.code) ? 403 : 401;
       return res.status(status).json({
         success: false,
         error: result.message,

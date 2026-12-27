@@ -63,11 +63,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -136,7 +136,7 @@ describe('Notifications', () => {
     const body = await json();
     const unread = body.notifications.find((n) => !n.isRead);
     const nId = unread ? unread._id : notificationId;
-    const m = await req(`/api/notifications/${nId}/read`, ownerToken, {
+    const m = await req(`/api/notifications/${nId}/read`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA)
     });
     assert.equal(m.status, 200);
@@ -161,7 +161,7 @@ describe('Notifications', () => {
       user: ownerId, company: companyA, type: 'info', title: 'To Delete', message: 'Delete me',
       isRead: false, isDemoData: false,
     });
-    const d = await req(`/api/notifications/${delRes.insertedId}`, ownerToken, {
+    const d = await req(`/api/notifications/${delRes.insertedId}`, ownerToken, { method: 'DELETE',
       'X-Company-Id': String(companyA)
     });
     assert.equal(d.status, 200);

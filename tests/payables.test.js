@@ -57,11 +57,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -96,7 +96,7 @@ describe('Carrier Payables', () => {
     assert.equal(body.payable.carrier, String(carrierId));
     assert.equal(body.payable.status, 'draft');
     assert.equal(body.payable.amount, 2100);
-    assert.equal(body.payable.balanceDue(), 2100);
+    assert.equal(body.payable.balanceDue, 2100);
     assert.equal(body.payable.lineItems.length, 2);
     assert.equal(body.payable.lineItems[0].amount, 2000);
     assert.equal(body.payable.lineItems[1].amount, 100);
@@ -118,7 +118,7 @@ describe('Carrier Payables', () => {
     const { status, json } = await getReq('/api/payables', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const payId = json.payables[0]._id;
+    const payId = (await json()).payables[0]._id;
     const g = await getReq(`/api/payables/${payId}`, ownerToken, {
       'X-Company-Id': String(companyA)
     });
@@ -126,14 +126,14 @@ describe('Carrier Payables', () => {
     const gb = await g.json();
     assert.equal(gb.success, true);
     assert.equal(gb.payable.payableNumber, 'PAY-00001');
-    assert.equal(gb.payable.balanceDue(), 2100);
+    assert.equal(gb.payable.balanceDue, 2100);
   });
 
   it('4. Records a carrier payment reducing balance due', async () => {
     const { status, json } = await getReq('/api/payables', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const payId = json.payables[0]._id;
+    const payId = (await json()).payables[0]._id;
     const p = await req(`/api/payables/${payId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 800 }
@@ -142,7 +142,7 @@ describe('Carrier Payables', () => {
     const pb = await p.json();
     assert.equal(pb.success, true);
     assert.equal(pb.payable.paidAmount, 800);
-    assert.equal(pb.payable.balanceDue(), 1300);
+    assert.equal(pb.payable.balanceDue, 1300);
     assert.equal(pb.payable.status, 'draft');
   });
 
@@ -150,7 +150,7 @@ describe('Carrier Payables', () => {
     const { status, json } = await getReq('/api/payables', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const payId = json.payables[0]._id;
+    const payId = (await json()).payables[0]._id;
     const p = await req(`/api/payables/${payId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 999999 }
@@ -164,13 +164,13 @@ describe('Carrier Payables', () => {
     const { status, json } = await getReq('/api/payables', ownerToken, {
       'X-Company-Id': String(companyA)
     });
-    const payId = json.payables[0]._id;
+    const payId = (await json()).payables[0]._id;
     // Mark paid via full payment
     await req(`/api/payables/${payId}/payment`, ownerToken, {
       'X-Company-Id': String(companyA),
       body: { amount: 1300 }
     });
-    const u = await req(`/api/payables/${payId}`, ownerToken, {
+    const u = await req(`/api/payables/${payId}`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA),
       body: { notes: 'should fail - paid' }
     });
@@ -186,7 +186,7 @@ describe('Carrier Payables', () => {
       lineItems: [{ description: 'Void test', quantity: 1, unitPrice: 100 }],
       isDemoData: false,
     })).insertedId;
-    const v = await req(`/api/payables/${pay2}/void`, ownerToken, {
+    const v = await req(`/api/payables/${pay2}/void`, ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA)
     });
     assert.equal(v.status, 200);

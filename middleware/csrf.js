@@ -42,8 +42,9 @@ function csrfTokenMiddleware(req, res, next) {
   // Check if CSRF token cookie exists
   const existingToken = req.cookies?.[CSRF_COOKIE_NAME];
   
+  const token = existingToken || generateCSRFToken();
+  res.locals.csrfToken = token;
   if (!existingToken) {
-    const token = generateCSRFToken();
     const isProduction = process.env.NODE_ENV === 'production';
     
     res.cookie(CSRF_COOKIE_NAME, token, {
@@ -86,6 +87,10 @@ function csrfProtectionMiddleware(req, res, next) {
     return next();
   }
   
+  // Protected writes with no credentials cannot establish a session.
+  if (!req.headers.authorization && !req.cookies?.refreshToken && !req.cookies?.[CSRF_COOKIE_NAME] && req.path !== '/auth/refresh') {
+    return res.status(401).json({success:false, error:'Authentication required',code:'AUTH_REQUIRED'});
+  }
   const cookieToken = req.cookies?.[CSRF_COOKIE_NAME];
   const headerToken = req.headers[CSRF_HEADER_NAME.toLowerCase()];
   

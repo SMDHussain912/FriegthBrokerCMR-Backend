@@ -50,11 +50,11 @@ after(async () => {
   await dropTestDatabase(TEST_DB_URI, mongoose.connection.name);
 });
 
-const req = async (path, token, headers = {}) => {
+const req = async (path, token, {method = 'POST', body = {}, ...headers} = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
-    body: JSON.stringify(headers.body || {}),
+    body: JSON.stringify(body),
   });
   return { res, status: res.status, json: async () => await res.json() };
 };
@@ -81,18 +81,18 @@ describe('Notification Preferences', () => {
     assert.equal(body.preferences.sms, false);
     assert.equal(body.preferences.push, true);
     assert.ok(body.preferences.types);
-    assert.equal(body.preferences.types.email, true);
+    assert.equal(body.preferences.types.assignment, true);
     assert.ok(body.preferences.quietHours);
   });
 
   it('2. Updates preferences', async () => {
-    const { status, json } = await req('/api/notifications/preferences', ownerToken, {
+    const { status, json } = await req('/api/notifications/preferences', ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyA),
       body: {
         email: false,
         sms: true,
         push: false,
-        types: { email: false, sms: true, push: false, assignment: true, tender: true },
+        types: { assignment: false, tender: true, exception: false },
         quietHours: { enabled: true, start: '22:00', end: '08:00', timezone: 'America/New_York' }
       }
     });
@@ -102,9 +102,9 @@ describe('Notification Preferences', () => {
     assert.equal(body.preferences.email, false);
     assert.equal(body.preferences.sms, true);
     assert.equal(body.preferences.push, false);
-    assert.equal(body.preferences.types.email, false);
-    assert.equal(body.preferences.types.sms, true);
-    assert.equal(body.preferences.types.push, false);
+    assert.equal(body.preferences.types.assignment, false);
+    assert.equal(body.preferences.types.tender, true);
+    assert.equal(body.preferences.types.exception, false);
     assert.ok(body.preferences.quietHours.enabled);
     assert.equal(body.preferences.quietHours.timezone, 'America/New_York');
   });
@@ -142,7 +142,7 @@ describe('Notification Preferences', () => {
   });
 
   it('6. Rejects demo mode', async () => {
-    const { status, json } = await req('/api/notifications/preferences', ownerToken, {
+    const { status, json } = await req('/api/notifications/preferences', ownerToken, { method: 'PATCH',
       'X-Demo-Mode': 'true',
       body: { email: false }
     });
@@ -155,7 +155,7 @@ describe('Notification Preferences', () => {
     const companyB = (await insert('companies', {
       name: 'Pref Co B', slug: 'prefb-' + Date.now(), type: 'brokerage', owner: ownerId,
     })).insertedId;
-    const { status, json } = await req('/api/notifications/preferences', ownerToken, {
+    const { status, json } = await req('/api/notifications/preferences', ownerToken, { method: 'PATCH',
       'X-Company-Id': String(companyB),
       body: { email: false }
     });
