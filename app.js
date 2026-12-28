@@ -76,10 +76,8 @@ app.use('/api/auth/mfa/verify', authStrictLimiter, mfaVerifyLimiter);
 app.use(morgan('dev'));
 
 // CORS headers for cross-origin frontend communication (Vercel ↔ Render)
-const allowedOrigins = (process.env.CORS_ORIGIN || '')
-  .split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
+const { getAllowedOrigins } = require('./config/env');
+const allowedOrigins = getAllowedOrigins();
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;

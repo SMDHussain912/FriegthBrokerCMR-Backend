@@ -41,13 +41,15 @@ router.get('/ready', async (req, res) => {
   } catch (err) {
     storage = { healthy: false, error: err.message };
   }
-  const ready = dbReady && Boolean(storage.healthy !== false);
+  // Document storage is optional for non-document workflows.
+  const ready = dbReady;
   res.status(ready ? 200 : 503).json({
     success: ready,
     ready,
     checks: {
       database: { ready: dbReady, state: DB_STATUS_MAP[mongoose.connection.readyState] || 'unknown' },
       storage,
+      email: { enabled: process.env.EMAIL_PROVIDER !== 'disabled' },
     },
     timestamp: new Date().toISOString(),
   });

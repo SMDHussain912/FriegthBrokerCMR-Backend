@@ -26,6 +26,7 @@ async function sendEmail({ to, subject, text, html, category = 'transactional', 
   }
 
   const provider = String(process.env.EMAIL_PROVIDER || '').toLowerCase();
+  if (provider === 'disabled') throw new Error('Email delivery is temporarily unavailable.');
   const from = process.env.EMAIL_FROM || 'noreply@freightbrokercmr.local';
   const entry = {
     id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,

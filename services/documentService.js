@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const Carrier = require('../models/Carrier');
 const CarrierDocument = require('../models/CarrierDocument');
-const { StorageError, uploadFile, getFile, deleteFile, generateDownloadUrl } = require('./storageService');
+const { StorageError, uploadFile, getFile } = require('./storageService');
 
 const MAX_AUDIT_ENTRIES = 100;
 const DOCUMENT_TYPES = new Set([

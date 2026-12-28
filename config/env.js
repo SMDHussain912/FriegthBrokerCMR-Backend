@@ -1,5 +1,18 @@
 const { isPlaceholderSecret } = require('../services/cryptoUtils');
 
+// Keep explicit allowlists intact. Otherwise trust only the configured HTTPS app.
+function getAllowedOrigins(env = process.env) {
+  const origins = (env.CORS_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean);
+  if (origins.length) return origins;
+  try {
+    const url = new URL(env.APP_BASE_URL);
+    if (url.protocol === 'https:' && !url.username && !url.password) return [url.origin];
+  } catch {
+    // Production validation reports missing or malformed configuration.
+  }
+  return [];
+}
+
 /**
  * Validates required environment variables at startup.
  * Fails fast in production when critical secrets or provider settings are missing.
@@ -27,8 +40,8 @@ function validateEnv() {
     errors.push('INTEGRATION_ENCRYPTION_KEY must be a non-placeholder secret of at least 32 characters in production.');
   }
 
-  if (!process.env.CORS_ORIGIN || !process.env.CORS_ORIGIN.trim()) {
-    errors.push('CORS_ORIGIN is required in production.');
+  if (!getAllowedOrigins().length) {
+    errors.push('Set CORS_ORIGIN or a valid HTTPS APP_BASE_URL in production.');
   }
 
   if (!process.env.APP_BASE_URL || !process.env.APP_BASE_URL.trim().startsWith('https://')) {
@@ -44,13 +57,8 @@ function validateEnv() {
     errors.push('SMTP_HOST is required when EMAIL_PROVIDER=smtp.');
   }
 
-  const storageProvider = String(process.env.STORAGE_PROVIDER || 'local').toLowerCase();
-  if (storageProvider === 's3' || storageProvider === 'minio') {
-    if (!process.env.S3_BUCKET || !process.env.S3_ACCESS_KEY_ID || !process.env.S3_SECRET_ACCESS_KEY) {
-      errors.push('S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when STORAGE_PROVIDER=s3.');
-    }
-  } else if (process.env.ALLOW_EPHEMERAL_STORAGE !== 'true') {
-    errors.push('STORAGE_PROVIDER=s3 (e.g. Cloudflare R2) is required in production because Render disk is ephemeral.');
+  if ((process.env.STORAGE_PROVIDER || 'google_drive') !== 'google_drive') {
+    errors.push('Use STORAGE_PROVIDER=google_drive for production documents.');
   }
 
   if (errors.length > 0) {
@@ -62,4 +70,4 @@ function validateEnv() {
   return { valid: true, errors: [] };
 }
 
-module.exports = { validateEnv };
+module.exports = { validateEnv, getAllowedOrigins };

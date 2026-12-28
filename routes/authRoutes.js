@@ -19,6 +19,12 @@ router.get('/csrf', (req, res) => {
   res.json({ csrfToken: res.locals.csrfToken });
 });
 
+router.post(['/register', '/email/verify/request', '/password/reset/request'], (req, res, next) => {
+  if (process.env.EMAIL_PROVIDER !== 'disabled') return next();
+  return res.status(503).json({ success: false, code: 'EMAIL_DISABLED',
+    error: 'Email delivery is temporarily unavailable. Please try again later.' });
+});
+
 router.post('/login', async (req, res, next) => {
   try {
     const email = req.body.email ? String(req.body.email).trim().toLowerCase() : '';

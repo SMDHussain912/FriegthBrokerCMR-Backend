@@ -426,10 +426,7 @@ describe('Stage 1 Security Hardening Verification', () => {
       process.env.APP_BASE_URL = 'https://app.example.com';
       process.env.EMAIL_PROVIDER = 'resend';
       process.env.RESEND_API_KEY = 're_test_123';
-      process.env.STORAGE_PROVIDER = 's3';
-      process.env.S3_BUCKET = 'freight-docs';
-      process.env.S3_ACCESS_KEY_ID = 'key123';
-      process.env.S3_SECRET_ACCESS_KEY = 'sec123';
+      process.env.STORAGE_PROVIDER = 'google_drive';
       delete process.env.REDIS_URL;
       assert.equal(validateEnv().valid, true);
     } finally {
